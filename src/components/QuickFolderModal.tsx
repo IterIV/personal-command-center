@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { generateClientRequestId } from '../services/dashboardApi';
@@ -9,6 +9,7 @@ import type {
   MutationResult,
 } from '../types/dashboard';
 import { isValidIsoDateString } from '../utils/dateUtils';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { resolveDueDateFromDraft, TaskDueDateField } from './TaskFormFields';
 import type { DueDateMode } from './TaskFormFields';
 
@@ -33,6 +34,8 @@ export function QuickFolderModal({
   onClose,
   onSubmit,
 }: QuickFolderModalProps) {
+  useBodyScrollLock(true);
+
   const validDefaultParent =
     defaultParentId !== null &&
     rootFolderOptions.some((option) => option.id === defaultParentId)
@@ -49,13 +52,43 @@ export function QuickFolderModal({
   const [parentError, setParentError] = useState<string | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
   const clientRequestIdRef = useRef<string>(generateClientRequestId());
   const modalRef = useRef<HTMLDivElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const isDirty = useMemo(() => {
+    if (name.trim().length > 0) {
+      return true;
+    }
+    if (parentId !== validDefaultParent) {
+      return true;
+    }
+    if (dueMode !== 'none') {
+      return true;
+    }
+    if (notes.trim().length > 0) {
+      return true;
+    }
+    return false;
+  }, [name, parentId, validDefaultParent, dueMode, notes]);
+
+  const requestClose = useCallback(() => {
+    if (isSubmittingRef.current) {
+      return;
+    }
+    if (isDirty) {
+      setShowUnsavedConfirm(true);
+      return;
+    }
+    onClose();
+  }, [isDirty, onClose]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -65,22 +98,54 @@ export function QuickFolderModal({
   }, []);
 
   useEffect(() => {
+    if (!showUnsavedConfirm) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      continueEditButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [showUnsavedConfirm]);
+
+  useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
       nameInputRef.current?.focus();
     });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, []);
+
+  useEffect(() => {
+    const getTrapContainer = (): HTMLElement | null =>
+      showUnsavedConfirm ? confirmDialogRef.current : modalRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (!isSubmittingRef.current) {
-          onClose();
+        if (isSubmittingRef.current) {
+          return;
+        }
+        if (showUnsavedConfirm) {
+          setShowUnsavedConfirm(false);
+          window.requestAnimationFrame(() => {
+            nameInputRef.current?.focus();
+          });
+        } else {
+          requestClose();
         }
         return;
       }
 
-      if (event.key === 'Tab' && modalRef.current) {
+      if (event.key === 'Tab') {
+        const container = getTrapContainer();
+        if (!container) {
+          return;
+        }
         const focusables = Array.from(
-          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         );
         if (focusables.length === 0) {
           event.preventDefault();
@@ -90,7 +155,7 @@ export function QuickFolderModal({
         const last = focusables[focusables.length - 1];
         const active = document.activeElement as HTMLElement | null;
 
-        if (!active || !modalRef.current.contains(active)) {
+        if (!active || !container.contains(active)) {
           event.preventDefault();
           first.focus();
           return;
@@ -107,13 +172,14 @@ export function QuickFolderModal({
     };
 
     const handleFocusIn = (event: FocusEvent) => {
-      if (!modalRef.current) {
+      const container = getTrapContainer();
+      if (!container) {
         return;
       }
       const target = event.target as Node | null;
-      if (target && !modalRef.current.contains(target)) {
+      if (target && !container.contains(target)) {
         const first =
-          modalRef.current.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+          container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
         first?.focus();
       }
     };
@@ -121,11 +187,10 @@ export function QuickFolderModal({
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('focusin', handleFocusIn);
     return () => {
-      window.cancelAnimationFrame(frameId);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [onClose]);
+  }, [showUnsavedConfirm, requestClose]);
 
   const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -195,10 +260,10 @@ export function QuickFolderModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-start sm:items-center justify-center overflow-y-auto"
+      className="fixed inset-0 z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-center justify-center overflow-hidden touch-none overscroll-none"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !isSubmittingRef.current) {
-          onClose();
+        if (event.target === event.currentTarget && !showUnsavedConfirm) {
+          requestClose();
         }
       }}
     >
@@ -207,7 +272,7 @@ export function QuickFolderModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-folder-modal-title"
-        className="w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto"
+        className="relative w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto touch-auto"
       >
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
           <div>
@@ -223,7 +288,7 @@ export function QuickFolderModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={isSubmitting}
             aria-label="Đóng biểu mẫu tạo hồ sơ"
             className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
@@ -237,7 +302,10 @@ export function QuickFolderModal({
           noValidate
           className="flex flex-col flex-1 min-h-0"
         >
-          <div className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto flex-1">
+          <fieldset
+            disabled={isSubmitting}
+            className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-w-0 disabled:opacity-80"
+          >
             {submitError !== null && (
               <div
                 role="alert"
@@ -272,7 +340,7 @@ export function QuickFolderModal({
                 aria-describedby={
                   nameError !== null ? 'quick-folder-name-error' : undefined
                 }
-                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-white disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-2 ${
                   nameError !== null
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                     : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -308,7 +376,7 @@ export function QuickFolderModal({
                 aria-describedby={
                   parentError !== null ? 'quick-folder-parent-error' : undefined
                 }
-                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 focus:outline-none focus:ring-2 ${
+                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
                   parentError !== null
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                     : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -337,6 +405,7 @@ export function QuickFolderModal({
               dueMode={dueMode}
               customDate={customDate}
               dateError={dateError}
+              disabled={isSubmitting}
               onChangeDueMode={(nextMode) => {
                 setDueMode(nextMode);
                 setDateError(null);
@@ -363,15 +432,15 @@ export function QuickFolderModal({
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 placeholder="Thêm mô tả hoặc ghi chú ngắn (không bắt buộc)"
-                className="mt-1.5 w-full min-h-[68px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 w-full min-h-[68px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
               />
             </div>
-          </div>
+          </fieldset>
 
           <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               disabled={isSubmitting}
               className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
@@ -386,6 +455,50 @@ export function QuickFolderModal({
             </button>
           </div>
         </form>
+
+        {showUnsavedConfirm && (
+          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+            <div
+              ref={confirmDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="quick-folder-unsaved-title"
+              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+            >
+              <h3
+                id="quick-folder-unsaved-title"
+                className="text-[15px] font-semibold text-slate-900"
+              >
+                Bạn có dữ liệu chưa được lưu.
+              </h3>
+              <p className="mt-1.5 text-[13px] text-slate-500 leading-relaxed">
+                Nếu đóng biểu mẫu lúc này, thông tin hồ sơ bạn đang nhập sẽ bị hủy bỏ.
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  ref={continueEditButtonRef}
+                  type="button"
+                  onClick={() => {
+                    setShowUnsavedConfirm(false);
+                    window.requestAnimationFrame(() => {
+                      nameInputRef.current?.focus();
+                    });
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  Tiếp tục nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                >
+                  Đóng và bỏ dữ liệu
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

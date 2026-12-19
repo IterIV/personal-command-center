@@ -2,6 +2,8 @@ export type IsoDateString = string; // Format: YYYY-MM-DD in Asia/Ho_Chi_Minh
 
 export type TaskStatus = 'not_started' | 'in_progress' | 'done';
 
+export type EventStatus = 'scheduled' | 'completed';
+
 export type TaskPriority = 'urgent' | 'high' | 'normal' | 'low';
 
 export type TaskFilterTab = 'today' | 'priority' | 'upcoming' | 'all';
@@ -90,6 +92,7 @@ export interface CalendarEvent {
   endTime: string | null;
   location: string;
   notes: string;
+  status: EventStatus;
   createdAt: string;
   updatedAt?: string;
   folderId: string | null;
@@ -107,6 +110,7 @@ export interface CreateEventInput {
   endTime: string | null;
   location: string;
   notes: string;
+  folderId: string | null;
 }
 
 export interface UpdateEventInput {
@@ -117,6 +121,8 @@ export interface UpdateEventInput {
   endTime: string | null;
   location: string;
   notes: string;
+  status: EventStatus;
+  folderId: string | null;
 }
 
 export interface DashboardDataset {
@@ -167,4 +173,5 @@ export interface AgendaItem {
   isOverdue?: boolean;
   isDone?: boolean;
   priority?: TaskPriority;
+  eventStatus?: EventStatus;
 }

@@ -70,6 +70,7 @@ interface TaskDueDateFieldProps {
   dueMode: DueDateMode;
   customDate: string;
   dateError: string | null;
+  disabled?: boolean;
   onChangeDueMode: (mode: DueDateMode) => void;
   onChangeCustomDate: (value: string) => void;
 }
@@ -79,6 +80,7 @@ export function TaskDueDateField({
   dueMode,
   customDate,
   dateError,
+  disabled = false,
   onChangeDueMode,
   onChangeCustomDate,
 }: TaskDueDateFieldProps) {
@@ -103,8 +105,9 @@ export function TaskDueDateField({
               type="button"
               role="radio"
               aria-checked={isSelected}
+              disabled={disabled}
               onClick={() => onChangeDueMode(option.id)}
-              className={`min-h-[44px] px-2.5 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+              className={`min-h-[44px] px-2.5 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                 isSelected
                   ? 'border-[#2563EB] bg-blue-50/70 text-[#2563EB] font-semibold'
                   : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
@@ -129,10 +132,11 @@ export function TaskDueDateField({
             name="customDate"
             type="date"
             value={customDate}
+            disabled={disabled}
             onChange={(event) => onChangeCustomDate(event.target.value)}
             aria-invalid={dateError !== null}
             aria-describedby={dateError !== null ? errorId : undefined}
-            className={`mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-[14px] tabular-nums text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+            className={`mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-[14px] tabular-nums text-slate-900 bg-white disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
               dateError !== null
                 ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                 : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -155,11 +159,13 @@ export function TaskDueDateField({
 
 interface TaskPriorityFieldProps {
   priority: TaskPriority;
+  disabled?: boolean;
   onChangePriority: (priority: TaskPriority) => void;
 }
 
 export function TaskPriorityField({
   priority,
+  disabled = false,
   onChangePriority,
 }: TaskPriorityFieldProps) {
   return (
@@ -180,8 +186,9 @@ export function TaskPriorityField({
               type="button"
               role="radio"
               aria-checked={isSelected}
+              disabled={disabled}
               onClick={() => onChangePriority(item)}
-              className={`min-h-[44px] px-2.5 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+              className={`min-h-[44px] px-2.5 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                 isSelected
                   ? PRIORITY_ACTIVE_STYLE[item]
                   : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
@@ -201,6 +208,8 @@ interface TaskFolderFieldProps {
   folderId: string;
   folderOptions: FolderSelectOption[];
   error?: string | null;
+  disabled?: boolean;
+  emptyLabel?: string;
   onChangeFolderId: (folderId: string) => void;
 }
 
@@ -209,6 +218,8 @@ export function TaskFolderField({
   folderId,
   folderOptions,
   error = null,
+  disabled = false,
+  emptyLabel = 'Công việc độc lập',
   onChangeFolderId,
 }: TaskFolderFieldProps) {
   const errorId = `${id}-error`;
@@ -225,16 +236,17 @@ export function TaskFolderField({
         id={id}
         name="folderId"
         value={folderId}
+        disabled={disabled}
         onChange={(event) => onChangeFolderId(event.target.value)}
         aria-invalid={error !== null}
         aria-describedby={error !== null ? errorId : undefined}
-        className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 focus:outline-none focus:ring-2 ${
+        className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
           error !== null
             ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
             : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
         }`}
       >
-        <option value="">Công việc độc lập</option>
+        <option value="">{emptyLabel}</option>
         {folderOptions.map((option) => (
           <option key={option.id} value={option.id}>
             {option.label}

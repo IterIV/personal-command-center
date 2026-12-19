@@ -76,7 +76,11 @@ export function WeeklyAgenda({
         >
           <span className="mt-0.5 shrink-0" aria-hidden="true">
             {isEvent ? (
-              <CalendarClock className="w-4 h-4 text-[#2563EB]" />
+              item.eventStatus === 'completed' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <CalendarClock className="w-4 h-4 text-[#2563EB]" />
+              )
             ) : item.isDone ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             ) : item.isOverdue ? (
@@ -100,7 +104,9 @@ export function WeeklyAgenda({
               <span
                 className={`text-[11.5px] tabular-nums whitespace-nowrap shrink-0 ${
                   isEvent
-                    ? 'text-[#2563EB] font-medium'
+                    ? item.eventStatus === 'completed'
+                      ? 'text-emerald-600 font-medium'
+                      : 'text-[#2563EB] font-medium'
                     : item.isOverdue
                       ? 'text-red-600 font-semibold'
                       : item.isDone

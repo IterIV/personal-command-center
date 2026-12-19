@@ -3,6 +3,7 @@ import type {
   CreateEventInput,
   CreateFolderInput,
   CreateTaskInput,
+  EventStatus,
   Folder,
   IsoDateString,
   Task,
@@ -53,6 +54,7 @@ const VALID_PRIORITIES = new Set<TaskPriority>([
   'normal',
   'low',
 ]);
+const VALID_EVENT_STATUSES = new Set<EventStatus>(['scheduled', 'completed']);
 
 export function generateClientRequestId(): string {
   if (
@@ -129,6 +131,8 @@ function isValidCalendarEventDto(value: unknown): value is CalendarEvent {
     isNullableString(value.endTime) &&
     typeof value.location === 'string' &&
     typeof value.notes === 'string' &&
+    typeof value.status === 'string' &&
+    VALID_EVENT_STATUSES.has(value.status as EventStatus) &&
     typeof value.createdAt === 'string' &&
     isNullableString(value.folderId)
   );
@@ -433,6 +437,7 @@ export async function createEventApi(
         endTime: input.endTime,
         location: input.location,
         notes: input.notes,
+        folderId: input.folderId,
         clientRequestId,
       },
     },
@@ -456,6 +461,8 @@ export async function updateEventApi(
         endTime: input.endTime,
         location: input.location,
         notes: input.notes,
+        status: input.status,
+        folderId: input.folderId,
       },
     },
     isValidCalendarEventDto,

@@ -2,6 +2,7 @@ import type {
   CreateEventPayload,
   CreateFolderPayload,
   CreateTaskPayload,
+  EventStatus,
   TaskPriority,
   TaskStatus,
   UpdateEventPayload,
@@ -25,6 +26,7 @@ const VALID_TASK_PRIORITIES = new Set<TaskPriority>([
   'normal',
   'low',
 ]);
+const VALID_EVENT_STATUSES = new Set<EventStatus>(['scheduled', 'completed']);
 
 const ALLOWED_CREATE_FOLDER_FIELDS = new Set([
   'name',
@@ -60,6 +62,7 @@ const ALLOWED_CREATE_EVENT_FIELDS = new Set([
   'endTime',
   'location',
   'notes',
+  'folderId',
   'clientRequestId',
 ]);
 const ALLOWED_UPDATE_EVENT_FIELDS = new Set([
@@ -70,6 +73,8 @@ const ALLOWED_UPDATE_EVENT_FIELDS = new Set([
   'endTime',
   'location',
   'notes',
+  'status',
+  'folderId',
 ]);
 
 export type ValidationResult<T> =
@@ -469,6 +474,11 @@ function validateEventFields(
     return notesRes;
   }
 
+  const folderIdRes = parseOptionalNullableUuid(record.folderId, 'folderId');
+  if (!folderIdRes.ok) {
+    return folderIdRes;
+  }
+
   return {
     ok: true,
     value: {
@@ -479,6 +489,7 @@ function validateEventFields(
       endTime,
       location: locationRes.value,
       notes: notesRes.value,
+      folderId: folderIdRes.value,
     },
   };
 }
@@ -527,5 +538,26 @@ export function validateUpdateEventPayload(
     return { ok: false, error: unknownError };
   }
 
-  return validateEventFields(body);
+  if (
+    typeof body.status !== 'string' ||
+    !VALID_EVENT_STATUSES.has(body.status as EventStatus)
+  ) {
+    return {
+      ok: false,
+      error: 'Trạng thái sự kiện phải là scheduled hoặc completed.',
+    };
+  }
+
+  const fieldsRes = validateEventFields(body);
+  if (!fieldsRes.ok) {
+    return fieldsRes;
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...fieldsRes.value,
+      status: body.status as EventStatus,
+    },
+  };
 }

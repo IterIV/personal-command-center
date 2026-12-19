@@ -3,6 +3,8 @@ import type { FormEvent } from 'react';
 import {
   ArrowLeft,
   Calendar,
+  CalendarClock,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderPlus,
@@ -10,8 +12,13 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import { getDirectTasksForFolder } from '../selectors/dashboardSelectors';
+import {
+  EVENT_STATUS_LABEL,
+  getDirectTasksForFolder,
+  getEventsForFolder,
+} from '../selectors/dashboardSelectors';
 import type {
+  CalendarEvent,
   Folder,
   FolderProgress,
   IsoDateString,
@@ -24,6 +31,7 @@ import {
   formatShortDayMonth,
   isValidIsoDateString,
 } from '../utils/dateUtils';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
   getDueDateModeFromValue,
   resolveDueDateFromDraft,
@@ -36,6 +44,7 @@ interface FolderDetailDrawerProps {
   folderProgress: FolderProgress;
   parentFolder: Folder | null;
   allTasks: Task[];
+  allEvents: CalendarEvent[];
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
   expandedChildIds: string[];
@@ -44,9 +53,11 @@ interface FolderDetailDrawerProps {
   onToggleExpandChild: (childFolderId: string) => void;
   onNavigateToFolder: (folderId: string) => void;
   onOpenCreateTaskInFolder: (folderId: string) => void;
+  onOpenCreateEventInFolder: (folderId: string) => void;
   onOpenCreateChildFolder: (parentFolderId: string) => void;
   onToggleTaskComplete: (taskId: string) => void;
   onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
+  onSelectEvent: (eventId: string, triggerElement: HTMLButtonElement) => void;
   onSaveFolder: (
     folderId: string,
     input: UpdateFolderInput,
@@ -66,6 +77,7 @@ export function FolderDetailDrawer({
   folderProgress,
   parentFolder,
   allTasks,
+  allEvents,
   folderLabelMap,
   today,
   expandedChildIds,
@@ -74,12 +86,15 @@ export function FolderDetailDrawer({
   onToggleExpandChild,
   onNavigateToFolder,
   onOpenCreateTaskInFolder,
+  onOpenCreateEventInFolder,
   onOpenCreateChildFolder,
   onToggleTaskComplete,
   onSelectTask,
+  onSelectEvent,
   onSaveFolder,
   onClose,
 }: FolderDetailDrawerProps) {
+  useBodyScrollLock(true);
   const { folder, completedCount, totalCount, overdueCount, percentage, children } =
     folderProgress;
   const isRootFolder = folder.parentId === null;
@@ -118,6 +133,11 @@ export function FolderDetailDrawer({
   const directTasks = useMemo(
     () => getDirectTasksForFolder(allTasks, folder.id),
     [allTasks, folder.id],
+  );
+
+  const folderEvents = useMemo(
+    () => getEventsForFolder(allEvents, folder.id),
+    [allEvents, folder.id],
   );
 
   const dueResolution = useMemo(
@@ -370,9 +390,13 @@ export function FolderDetailDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden"
+      className="fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none"
       onMouseDown={(event) => {
-        if (!isSuspended && event.target === event.currentTarget) {
+        if (
+          !isSuspended &&
+          pendingAction === null &&
+          event.target === event.currentTarget
+        ) {
           requestAction({ type: 'close' });
         }
       }}
@@ -382,7 +406,7 @@ export function FolderDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="folder-detail-drawer-title"
-        className="relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden"
+        className="relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto"
       >
         <div className="px-4 sm:px-5 py-3 border-b border-slate-100 shrink-0">
           {parentFolder !== null && (
@@ -427,23 +451,26 @@ export function FolderDetailDrawer({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 space-y-5">
           {isEditing ? (
             <form
               id="folder-edit-form"
               onSubmit={handleEditSubmit}
               noValidate
-              className="space-y-4"
             >
-              {submitError !== null && (
-                <div
-                  role="alert"
-                  className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
-                >
-                  {submitError}
-                </div>
-              )}
-              <div>
+              <fieldset
+                disabled={isSubmitting}
+                className="space-y-4 min-w-0 disabled:opacity-80"
+              >
+                {submitError !== null && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+                  >
+                    {submitError}
+                  </div>
+                )}
+                <div>
                 <label
                   htmlFor="edit-folder-name"
                   className="block text-[13px] font-semibold text-slate-800"
@@ -488,6 +515,7 @@ export function FolderDetailDrawer({
                 dueMode={dueMode}
                 customDate={customDate}
                 dateError={dateError}
+                disabled={isSubmitting}
                 onChangeDueMode={(nextMode) => {
                   setDueMode(nextMode);
                   if (nextMode === 'custom' && !isValidIsoDateString(customDate)) {
@@ -540,6 +568,7 @@ export function FolderDetailDrawer({
                   </span>
                 </div>
               </div>
+              </fieldset>
             </form>
           ) : (
             <>
@@ -651,6 +680,15 @@ export function FolderDetailDrawer({
                   >
                     <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
                     <span>Công việc</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateEventInFolder(folder.id)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  >
+                    <CalendarClock className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
+                    <span>Sự kiện</span>
                   </button>
 
                   {isRootFolder && (
@@ -840,6 +878,91 @@ export function FolderDetailDrawer({
                         onSelectTask={onSelectTask}
                       />
                     ))}
+                  </ul>
+                )}
+              </section>
+
+              {/* Linked events section */}
+              <section
+                aria-label="Sự kiện thuộc hồ sơ"
+                className="pt-3 border-t border-slate-100"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="text-[14px] font-semibold text-slate-900">
+                    Sự kiện thuộc hồ sơ
+                  </h4>
+                  <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                    {folderEvents.length} mục
+                  </span>
+                </div>
+
+                {folderEvents.length === 0 ? (
+                  <p className="mt-2.5 text-[13px] text-slate-400">
+                    Chưa có sự kiện nào gắn với hồ sơ này.
+                  </p>
+                ) : (
+                  <ul className="mt-2 divide-y divide-slate-100">
+                    {folderEvents.map((eventItem) => {
+                      const isEventDone = eventItem.status === 'completed';
+                      const timeText = eventItem.isAllDay
+                        ? 'Cả ngày'
+                        : `${eventItem.startTime ?? ''} – ${eventItem.endTime ?? ''}`;
+                      return (
+                        <li key={eventItem.id} className="py-1">
+                          <button
+                            type="button"
+                            onClick={(ev) =>
+                              onSelectEvent(eventItem.id, ev.currentTarget)
+                            }
+                            aria-label={`Xem chi tiết sự kiện: ${eventItem.title}`}
+                            className="w-full min-h-[44px] py-1.5 px-2 -mx-2 rounded-xl flex items-start gap-2.5 text-left hover:bg-slate-50 active:bg-slate-100/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                          >
+                            <span className="mt-0.5 shrink-0" aria-hidden="true">
+                              {isEventDone ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              ) : (
+                                <CalendarClock className="w-4 h-4 text-[#2563EB]" />
+                              )}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <p
+                                  className={`text-[13.5px] font-medium truncate ${
+                                    isEventDone
+                                      ? 'line-through text-slate-400'
+                                      : 'text-slate-900'
+                                  }`}
+                                >
+                                  {eventItem.title}
+                                </p>
+                                <span className="text-[11.5px] text-slate-500 tabular-nums whitespace-nowrap shrink-0">
+                                  {formatShortDayMonth(eventItem.date)} · {timeText}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[12px] text-slate-500 truncate">
+                                <span
+                                  className={
+                                    isEventDone
+                                      ? 'text-emerald-600 font-medium'
+                                      : 'text-[#2563EB] font-medium'
+                                  }
+                                >
+                                  {EVENT_STATUS_LABEL[eventItem.status]}
+                                </span>
+                                {eventItem.location.length > 0 && (
+                                  <>
+                                    <span className="mx-1 text-slate-300" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span>{eventItem.location}</span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </section>

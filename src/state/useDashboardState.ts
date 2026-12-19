@@ -562,6 +562,15 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         resolvedEndTime = input.endTime;
       }
 
+      if (
+        input.folderId !== null &&
+        !datasetRef.current.folders.some(
+          (folder) => folder.id === input.folderId,
+        )
+      ) {
+        return { ok: false, error: 'Hồ sơ tham chiếu không tồn tại.' };
+      }
+
       const result = await createEventApi(
         {
           title: trimmedTitle,
@@ -571,6 +580,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           endTime: resolvedEndTime,
           location: input.location.trim(),
           notes: input.notes.trim(),
+          folderId: input.folderId,
         },
         clientRequestId,
       );
@@ -651,6 +661,32 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         resolvedEndTime = input.endTime;
       }
 
+      if (
+        input.folderId !== null &&
+        !datasetRef.current.folders.some(
+          (folder) => folder.id === input.folderId,
+        )
+      ) {
+        return { ok: false, error: 'Hồ sơ tham chiếu không tồn tại.' };
+      }
+
+      const existingEvent = datasetRef.current.events.find(
+        (item) => item.id === eventId,
+      );
+      if (
+        existingEvent !== undefined &&
+        existingEvent.status === 'completed' &&
+        (input.date !== existingEvent.date ||
+          input.isAllDay !== existingEvent.isAllDay ||
+          resolvedStartTime !== existingEvent.startTime ||
+          resolvedEndTime !== existingEvent.endTime)
+      ) {
+        return {
+          ok: false,
+          error: 'Sự kiện đã kết thúc không cho phép điều chỉnh thời gian.',
+        };
+      }
+
       const result = await updateEventApi(eventId, {
         title: trimmedTitle,
         date: input.date,
@@ -659,6 +695,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         endTime: resolvedEndTime,
         location: input.location.trim(),
         notes: input.notes.trim(),
+        status: input.status,
+        folderId: input.folderId,
       });
 
       if (!isMountedRef.current) {

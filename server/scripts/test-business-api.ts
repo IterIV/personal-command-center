@@ -82,6 +82,8 @@ interface MockEventRow {
   end_time: string | null;
   location: string;
   notes: string;
+  status: 'scheduled' | 'completed';
+  folder_id: string | null;
   created_at: string;
   updated_at: string;
   client_request_id: string | null;
@@ -580,18 +582,37 @@ class InMemoryBusinessPgPool {
       } as unknown as QueryResult;
     }
 
+    if (sql.includes('FROM public.events WHERE id = $1 FOR UPDATE')) {
+      const id = String(params[0]);
+      const found = this.events.get(id);
+      return {
+        rows: found ? [found] : [],
+        rowCount: found ? 1 : 0,
+      } as unknown as QueryResult;
+    }
+
     if (sql.startsWith('INSERT INTO public.events')) {
-      const [title, eventDate, isAllDay, startTime, endTime, location, notes, clientRequestId] =
-        params as [
-          string,
-          string,
-          boolean,
-          string | null,
-          string | null,
-          string,
-          string,
-          string | null,
-        ];
+      const [
+        title,
+        eventDate,
+        isAllDay,
+        startTime,
+        endTime,
+        location,
+        notes,
+        folderId,
+        clientRequestId,
+      ] = params as [
+        string,
+        string,
+        boolean,
+        string | null,
+        string | null,
+        string,
+        string,
+        string | null,
+        string | null,
+      ];
       if (
         clientRequestId !== null &&
         [...this.events.values()].some((e) => e.client_request_id === clientRequestId)
@@ -608,6 +629,8 @@ class InMemoryBusinessPgPool {
         end_time: endTime,
         location,
         notes,
+        status: 'scheduled',
+        folder_id: folderId,
         created_at: ts,
         updated_at: ts,
         client_request_id: clientRequestId,
@@ -617,17 +640,29 @@ class InMemoryBusinessPgPool {
     }
 
     if (sql.startsWith('UPDATE public.events SET')) {
-      const [id, title, eventDate, isAllDay, startTime, endTime, location, notes] =
-        params as [
-          string,
-          string,
-          string,
-          boolean,
-          string | null,
-          string | null,
-          string,
-          string,
-        ];
+      const [
+        id,
+        title,
+        eventDate,
+        isAllDay,
+        startTime,
+        endTime,
+        location,
+        notes,
+        status,
+        folderId,
+      ] = params as [
+        string,
+        string,
+        string,
+        boolean,
+        string | null,
+        string | null,
+        string,
+        string,
+        MockEventRow['status'],
+        string | null,
+      ];
       const existing = this.events.get(id);
       if (!existing) {
         return { rows: [], rowCount: 0 } as unknown as QueryResult;
@@ -641,6 +676,8 @@ class InMemoryBusinessPgPool {
         end_time: endTime,
         location,
         notes,
+        status,
+        folder_id: folderId,
         updated_at: this.nextIsoTimestamp(),
       };
       this.events.set(id, updated);
@@ -1046,13 +1083,33 @@ async function main(): Promise<void> {
         endTime: '10:30',
         location: 'Phòng họp A',
         notes: 'Chuẩn bị slide',
+        folderId: childFolder.id,
         clientRequestId: eventReqId,
       }),
     });
     assert.equal(createEvent.status, 201);
     const createdEvent = createEvent.json?.data as Record<string, unknown>;
     assert.equal(createdEvent.date, '2026-12-21');
-    assert.equal(createdEvent.folderId, null);
+    assert.equal(createdEvent.status, 'scheduled');
+    assert.equal(createdEvent.folderId, childFolder.id);
+
+    // Reject non-existent folderId on event creation
+    const badEventFolder = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/events',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp sai hồ sơ',
+        date: '2026-12-21',
+        isAllDay: true,
+        startTime: null,
+        endTime: null,
+        location: '',
+        notes: '',
+        folderId: crypto.randomUUID(),
+      }),
+    });
+    assert.equal(badEventFolder.status, 400);
 
     // Idempotent replay
     const replayEvent = await sendHttp(port, {
@@ -1067,6 +1124,7 @@ async function main(): Promise<void> {
         endTime: '10:30',
         location: 'Phòng họp A',
         notes: 'Chuẩn bị slide',
+        folderId: childFolder.id,
         clientRequestId: eventReqId,
       }),
     });
@@ -1074,7 +1132,7 @@ async function main(): Promise<void> {
     assert.equal((replayEvent.json?.data as Record<string, unknown>).id, createdEvent.id);
     assert.equal(mockPool.events.size, 1);
 
-    // Update timed event -> all-day (forces startTime/endTime null)
+    // Scheduled event allows editing time -> all-day (forces startTime/endTime null) + transitioning to completed
     const patchAllDay = await sendHttp(port, {
       method: 'PATCH',
       path: `/api/events/${String(createdEvent.id)}`,
@@ -1087,6 +1145,8 @@ async function main(): Promise<void> {
         endTime: '10:00',
         location: 'Trực tuyến',
         notes: '',
+        status: 'scheduled',
+        folderId: rootFolder.id,
       }),
     });
     assert.equal(patchAllDay.status, 200);
@@ -1094,6 +1154,70 @@ async function main(): Promise<void> {
     assert.equal(updatedEvent.isAllDay, true);
     assert.equal(updatedEvent.startTime, null);
     assert.equal(updatedEvent.endTime, null);
+    assert.equal(updatedEvent.status, 'scheduled');
+    assert.equal(updatedEvent.folderId, rootFolder.id);
+
+    // Transition scheduled -> completed preserves time unchanged
+    const completeEvent = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(createdEvent.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Sự kiện cả ngày',
+        date: '2026-12-22',
+        isAllDay: true,
+        startTime: null,
+        endTime: null,
+        location: 'Trực tuyến',
+        notes: '',
+        status: 'completed',
+        folderId: rootFolder.id,
+      }),
+    });
+    assert.equal(completeEvent.status, 200);
+    assert.equal((completeEvent.json?.data as Record<string, unknown>).status, 'completed');
+
+    // Completed event MUST REJECT any schedule time change (400)
+    const editCompletedTime = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(createdEvent.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Sự kiện cả ngày',
+        date: '2026-12-23',
+        isAllDay: true,
+        startTime: null,
+        endTime: null,
+        location: 'Trực tuyến',
+        notes: '',
+        status: 'completed',
+        folderId: rootFolder.id,
+      }),
+    });
+    assert.equal(editCompletedTime.status, 400);
+
+    // Completed event allows editing non-time fields (notes/location) while keeping time unchanged
+    const editCompletedNotes = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(createdEvent.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Sự kiện cả ngày',
+        date: '2026-12-22',
+        isAllDay: true,
+        startTime: null,
+        endTime: null,
+        location: 'Trực tuyến',
+        notes: 'Đã ghi nhận biên bản',
+        status: 'completed',
+        folderId: rootFolder.id,
+      }),
+    });
+    assert.equal(editCompletedNotes.status, 200);
+    assert.equal(
+      (editCompletedNotes.json?.data as Record<string, unknown>).notes,
+      'Đã ghi nhận biên bản',
+    );
 
     // 7. No DELETE endpoints exist (AC03)
     for (const delPath of [

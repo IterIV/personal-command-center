@@ -44,6 +44,9 @@ export function DashboardPage({
     useState<string | null>(null);
 
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
+  const [createEventDefaultFolderId, setCreateEventDefaultFolderId] = useState<
+    string | null
+  >(null);
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [expandedChildIdsByParent, setExpandedChildIdsByParent] = useState<
@@ -58,6 +61,7 @@ export function DashboardPage({
   const folderTriggerRef = useRef<HTMLButtonElement | null>(null);
   const eventTriggerRef = useRef<HTMLButtonElement | null>(null);
   const taskOpenedFromFolderRef = useRef(false);
+  const eventOpenedFromFolderRef = useRef(false);
 
   const {
     today,
@@ -229,15 +233,24 @@ export function DashboardPage({
   );
 
   const handleOpenCreateEventFromHeader = useCallback(() => {
+    setCreateEventDefaultFolderId(null);
+    setIsCreateEventOpen(true);
+  }, []);
+
+  const handleOpenCreateEventInFolder = useCallback((folderId: string) => {
+    setCreateEventDefaultFolderId(folderId);
     setIsCreateEventOpen(true);
   }, []);
 
   const handleCloseCreateEvent = useCallback(() => {
     setIsCreateEventOpen(false);
-    window.requestAnimationFrame(() => {
-      createButtonRef.current?.focus();
-    });
-  }, []);
+    setCreateEventDefaultFolderId(null);
+    if (activeFolderId === null) {
+      window.requestAnimationFrame(() => {
+        createButtonRef.current?.focus();
+      });
+    }
+  }, [activeFolderId]);
 
   const handleCreateEventSubmit = useCallback(
     async (
@@ -247,13 +260,16 @@ export function DashboardPage({
       const result = await createEvent(input, clientRequestId);
       if (result.ok) {
         setIsCreateEventOpen(false);
-        window.requestAnimationFrame(() => {
-          createButtonRef.current?.focus();
-        });
+        setCreateEventDefaultFolderId(null);
+        if (activeFolderId === null) {
+          window.requestAnimationFrame(() => {
+            createButtonRef.current?.focus();
+          });
+        }
       }
       return result;
     },
-    [createEvent],
+    [createEvent, activeFolderId],
   );
 
   const handleOpenEventDetail = useCallback(
@@ -262,12 +278,29 @@ export function DashboardPage({
       setSelectedTaskId(null);
       setActiveFolderId(null);
       taskOpenedFromFolderRef.current = false;
+      eventOpenedFromFolderRef.current = false;
+      setSelectedEventId(eventId);
+    },
+    [],
+  );
+
+  const handleOpenEventDetailFromFolder = useCallback(
+    (eventId: string, triggerElement: HTMLButtonElement) => {
+      eventTriggerRef.current = triggerElement;
+      setSelectedTaskId(null);
+      taskOpenedFromFolderRef.current = false;
+      eventOpenedFromFolderRef.current = true;
       setSelectedEventId(eventId);
     },
     [],
   );
 
   const restoreEventTriggerFocus = useCallback(() => {
+    if (eventOpenedFromFolderRef.current && activeFolderId !== null) {
+      eventOpenedFromFolderRef.current = false;
+      return;
+    }
+    eventOpenedFromFolderRef.current = false;
     window.requestAnimationFrame(() => {
       if (eventTriggerRef.current && eventTriggerRef.current.isConnected) {
         eventTriggerRef.current.focus();
@@ -275,7 +308,7 @@ export function DashboardPage({
         createButtonRef.current?.focus();
       }
     });
-  }, []);
+  }, [activeFolderId]);
 
   const handleCloseEventDetail = useCallback(() => {
     setSelectedEventId(null);
@@ -287,14 +320,9 @@ export function DashboardPage({
       eventId: string,
       input: UpdateEventInput,
     ): Promise<MutationResult> => {
-      const result = await updateEvent(eventId, input);
-      if (result.ok) {
-        setSelectedEventId(null);
-        restoreEventTriggerFocus();
-      }
-      return result;
+      return updateEvent(eventId, input);
     },
-    [updateEvent, restoreEventTriggerFocus],
+    [updateEvent],
   );
 
   const handleOpenFolderDetail = useCallback(
@@ -398,14 +426,9 @@ export function DashboardPage({
       taskId: string,
       input: UpdateTaskInput,
     ): Promise<MutationResult> => {
-      const result = await updateTask(taskId, input);
-      if (result.ok) {
-        setSelectedTaskId(null);
-        restoreDetailTriggerFocus();
-      }
-      return result;
+      return updateTask(taskId, input);
     },
-    [updateTask, restoreDetailTriggerFocus],
+    [updateTask],
   );
 
   const handleDashboardRefresh = useCallback(() => {
@@ -675,6 +698,7 @@ export function DashboardPage({
             folderProgress={activeFolderProgress}
             parentFolder={activeParentFolder}
             allTasks={allTasks}
+            allEvents={allEvents}
             folderLabelMap={folderLabelMap}
             today={today}
             expandedChildIds={
@@ -687,9 +711,11 @@ export function DashboardPage({
             onToggleExpandChild={handleToggleExpandChild}
             onNavigateToFolder={handleNavigateToFolder}
             onOpenCreateTaskInFolder={handleOpenCreateTaskInFolder}
+            onOpenCreateEventInFolder={handleOpenCreateEventInFolder}
             onOpenCreateChildFolder={handleOpenCreateChildFolder}
             onToggleTaskComplete={toggleTaskCompletion}
             onSelectTask={handleOpenTaskDetailFromFolder}
+            onSelectEvent={handleOpenEventDetailFromFolder}
             onSaveFolder={handleSaveFolderDetail}
             onClose={handleCloseFolderDetail}
           />
@@ -701,6 +727,7 @@ export function DashboardPage({
           task={selectedTask}
           today={today}
           folderOptions={folderOptions}
+          folderLabelMap={folderLabelMap}
           validFolderIds={validFolderIds}
           onClose={handleCloseTaskDetail}
           onSave={handleSaveTaskDetail}
@@ -713,6 +740,9 @@ export function DashboardPage({
           <EventDetailDrawer
             key={selectedEvent.id}
             eventItem={selectedEvent}
+            folderOptions={folderOptions}
+            folderLabelMap={folderLabelMap}
+            validFolderIds={validFolderIds}
             onClose={handleCloseEventDetail}
             onSave={handleSaveEventDetail}
           />
@@ -741,6 +771,8 @@ export function DashboardPage({
       {loadStatus === 'ready' && isCreateEventOpen && (
         <QuickEventModal
           today={today}
+          folderOptions={folderOptions}
+          defaultFolderId={createEventDefaultFolderId}
           onClose={handleCloseCreateEvent}
           onSubmit={handleCreateEventSubmit}
         />

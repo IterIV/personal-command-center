@@ -5,6 +5,7 @@ import type {
   CreateFolderPayload,
   CreateTaskPayload,
   DashboardSnapshotDto,
+  EventStatus,
   FolderDto,
   PreviousTaskStatus,
   SessionWriteContext,
@@ -68,6 +69,8 @@ interface EventRow {
   end_time: string | null;
   location: string;
   notes: string;
+  status: EventStatus;
+  folder_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -77,7 +80,7 @@ const FOLDER_COLUMNS =
 const TASK_COLUMNS =
   'id, title, folder_id, status, previous_status, priority, due_date, completed_at, notes, created_at, updated_at';
 const EVENT_COLUMNS =
-  'id, title, event_date, is_all_day, start_time, end_time, location, notes, created_at, updated_at';
+  'id, title, event_date, is_all_day, start_time, end_time, location, notes, status, folder_id, created_at, updated_at';
 
 function mapFolderRow(row: FolderRow): FolderDto {
   return {
@@ -117,9 +120,10 @@ function mapEventRow(row: EventRow): CalendarEventDto {
     endTime: row.end_time,
     location: row.location,
     notes: row.notes,
+    status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    folderId: null,
+    folderId: row.folder_id,
   };
 }
 
@@ -612,6 +616,20 @@ export async function createEventInDb(
       }
     }
 
+    if (payload.folderId !== null) {
+      const folderRes = await client.query<{ id: string }>(
+        `SELECT id FROM public.folders WHERE id = $1`,
+        [payload.folderId],
+      );
+      if (folderRes.rows.length !== 1) {
+        throw new BusinessError(
+          400,
+          'VALIDATION_ERROR',
+          'Thư mục tham chiếu không tồn tại.',
+        );
+      }
+    }
+
     const insertRes = await client.query<EventRow>(
       `INSERT INTO public.events (
          title,
@@ -621,9 +639,11 @@ export async function createEventInDb(
          end_time,
          location,
          notes,
+         status,
+         folder_id,
          client_request_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'scheduled', $8, $9)
        ON CONFLICT (client_request_id) DO NOTHING
        RETURNING ${EVENT_COLUMNS}`,
       [
@@ -634,6 +654,7 @@ export async function createEventInDb(
         payload.endTime,
         payload.location,
         payload.notes,
+        payload.folderId,
         payload.clientRequestId,
       ],
     );
@@ -665,6 +686,57 @@ export async function updateEventInDb(
   payload: UpdateEventPayload,
 ): Promise<CalendarEventDto> {
   return withWriteTransaction(pool, sessionCtx, async (client) => {
+    if (payload.folderId !== null) {
+      const folderRes = await client.query<{ id: string }>(
+        `SELECT id FROM public.folders WHERE id = $1`,
+        [payload.folderId],
+      );
+      if (folderRes.rows.length !== 1) {
+        throw new BusinessError(
+          400,
+          'VALIDATION_ERROR',
+          'Thư mục tham chiếu không tồn tại.',
+        );
+      }
+    }
+
+    const existingRes = await client.query<{
+      event_date: string;
+      is_all_day: boolean;
+      start_time: string | null;
+      end_time: string | null;
+      status: EventStatus;
+    }>(
+      `SELECT event_date,
+              is_all_day,
+              start_time,
+              end_time,
+              status
+         FROM public.events
+        WHERE id = $1
+        FOR UPDATE`,
+      [eventId],
+    );
+
+    if (existingRes.rows.length !== 1) {
+      throw new BusinessError(404, 'NOT_FOUND', 'Không tìm thấy sự kiện.');
+    }
+
+    const existing = existingRes.rows[0];
+    const scheduleTimeChanged =
+      payload.date !== existing.event_date ||
+      payload.isAllDay !== existing.is_all_day ||
+      payload.startTime !== existing.start_time ||
+      payload.endTime !== existing.end_time;
+
+    if (existing.status === 'completed' && scheduleTimeChanged) {
+      throw new BusinessError(
+        400,
+        'VALIDATION_ERROR',
+        'Sự kiện đã kết thúc không cho phép điều chỉnh thời gian.',
+      );
+    }
+
     const updateRes = await client.query<EventRow>(
       `UPDATE public.events
           SET title = $2,
@@ -673,7 +745,9 @@ export async function updateEventInDb(
               start_time = $5,
               end_time = $6,
               location = $7,
-              notes = $8
+              notes = $8,
+              status = $9,
+              folder_id = $10
         WHERE id = $1
         RETURNING ${EVENT_COLUMNS}`,
       [
@@ -685,6 +759,8 @@ export async function updateEventInDb(
         payload.endTime,
         payload.location,
         payload.notes,
+        payload.status,
+        payload.folderId,
       ],
     );
 

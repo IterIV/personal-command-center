@@ -3,6 +3,7 @@ import type {
   AgendaScope,
   CalendarDaySummary,
   CalendarEvent,
+  EventStatus,
   Folder,
   FolderProgress,
   FolderSelectOption,
@@ -42,6 +43,11 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   not_started: 'Chưa bắt đầu',
   in_progress: 'Đang xử lý',
   done: 'Hoàn thành',
+};
+
+export const EVENT_STATUS_LABEL: Record<EventStatus, string> = {
+  scheduled: 'Đã lên lịch',
+  completed: 'Kết thúc',
 };
 
 export const KPI_FILTER_LABEL: Record<KpiFilterKey, string> = {
@@ -310,6 +316,28 @@ export function getDirectTasksForFolder(
   );
 }
 
+export function getEventsForFolder(
+  events: CalendarEvent[],
+  folderId: string,
+): CalendarEvent[] {
+  return events
+    .filter((eventItem) => eventItem.folderId === folderId)
+    .sort((a, b) => {
+      const dateDiff = a.date.localeCompare(b.date);
+      if (dateDiff !== 0) {
+        return dateDiff;
+      }
+      if (a.isAllDay !== b.isAllDay) {
+        return a.isAllDay ? -1 : 1;
+      }
+      const startDiff = (a.startTime ?? '').localeCompare(b.startTime ?? '');
+      if (startDiff !== 0) {
+        return startDiff;
+      }
+      return a.title.localeCompare(b.title, 'vi');
+    });
+}
+
 /**
  * Computes hierarchical progress for root folders and their child folders.
  * Uses a deduplicated descendant folder-ID set per node so every task belonging
@@ -477,19 +505,34 @@ export function buildAgendaItems(
     .filter((event) => matchesDate(event.date))
     .map((event) => {
       const trimmedLocation = event.location.trim();
+      const folderName =
+        event.folderId !== null ? (folderLabelMap[event.folderId] ?? null) : null;
       const timeLabel = event.isAllDay
         ? 'Cả ngày'
         : `${event.startTime ?? ''} – ${event.endTime ?? ''}`;
+      const statusLabel = EVENT_STATUS_LABEL[event.status];
+      const subtitleParts = [statusLabel];
+      if (folderName !== null) {
+        subtitleParts.push(folderName);
+      }
+      if (trimmedLocation.length > 0) {
+        subtitleParts.push(trimmedLocation);
+      }
+      if (subtitleParts.length === 1) {
+        subtitleParts.push('Sự kiện độc lập');
+      }
 
       return {
         id: event.id,
         kind: 'event',
         date: event.date,
         title: event.title,
-        subtitle: trimmedLocation.length > 0 ? trimmedLocation : 'Sự kiện cá nhân',
+        subtitle: subtitleParts.join(' · '),
         timeLabel,
         isAllDay: event.isAllDay,
         startTime: event.isAllDay ? null : event.startTime,
+        isDone: event.status === 'completed',
+        eventStatus: event.status,
       };
     });
 

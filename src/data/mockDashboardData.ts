@@ -230,6 +230,7 @@ export function createMockDashboardData(today: IsoDateString): DashboardDataset 
       location: 'Phòng họp A',
       notes: 'Điểm qua các công việc ưu tiên trong ngày.',
       createdAt: baseCreatedAt,
+      status: 'scheduled' as const,
       folderId: null,
     },
     {
@@ -242,6 +243,7 @@ export function createMockDashboardData(today: IsoDateString): DashboardDataset 
       location: 'Google Meet',
       notes: 'Thống nhất mật độ hiển thị cho màn hình iPad mini 7.',
       createdAt: baseCreatedAt,
+      status: 'scheduled' as const,
       folderId: null,
     },
     {
@@ -254,6 +256,7 @@ export function createMockDashboardData(today: IsoDateString): DashboardDataset 
       location: 'Phòng họp B',
       notes: '',
       createdAt: baseCreatedAt,
+      status: 'scheduled' as const,
       folderId: null,
     },
     {
@@ -266,6 +269,7 @@ export function createMockDashboardData(today: IsoDateString): DashboardDataset 
       location: 'Trực tuyến',
       notes: '',
       createdAt: baseCreatedAt,
+      status: 'scheduled' as const,
       folderId: null,
     },
     {
@@ -278,6 +282,7 @@ export function createMockDashboardData(today: IsoDateString): DashboardDataset 
       location: 'Trung tâm dịch vụ công',
       notes: '',
       createdAt: baseCreatedAt,
+      status: 'scheduled' as const,
       folderId: null,
     },
   ];

@@ -1,6 +1,7 @@
 export type TaskStatus = 'not_started' | 'in_progress' | 'done';
 export type PreviousTaskStatus = Exclude<TaskStatus, 'done'>;
 export type TaskPriority = 'urgent' | 'high' | 'normal' | 'low';
+export type EventStatus = 'scheduled' | 'completed';
 
 export interface FolderDto {
   id: string;
@@ -35,9 +36,10 @@ export interface CalendarEventDto {
   endTime: string | null;
   location: string;
   notes: string;
+  status: EventStatus;
   createdAt: string;
   updatedAt: string;
-  folderId: null;
+  folderId: string | null;
 }
 
 export interface DashboardSnapshotDto {
@@ -87,6 +89,7 @@ export interface CreateEventPayload {
   endTime: string | null;
   location: string;
   notes: string;
+  folderId: string | null;
   clientRequestId: string | null;
 }
 
@@ -98,6 +101,8 @@ export interface UpdateEventPayload {
   endTime: string | null;
   location: string;
   notes: string;
+  status: EventStatus;
+  folderId: string | null;
 }
 
 export interface SessionWriteContext {
