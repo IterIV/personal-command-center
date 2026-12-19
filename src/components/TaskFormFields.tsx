@@ -88,8 +88,8 @@ export function TaskDueDateField({
   const errorId = `${idPrefix}-date-error`;
 
   return (
-    <div>
-      <span className="block text-[13px] font-semibold text-slate-800">
+    <div className="min-w-0">
+      <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
         Thời hạn
       </span>
       <div
@@ -120,10 +120,10 @@ export function TaskDueDateField({
       </div>
 
       {dueMode === 'custom' && (
-        <div className="mt-2.5">
+        <div className="mt-2.5 min-w-0">
           <label
             htmlFor={inputId}
-            className="block text-[12px] font-medium text-slate-500"
+            className="block text-[13px] font-medium text-slate-600"
           >
             Chọn ngày cụ thể (múi giờ Việt Nam)
           </label>
@@ -136,7 +136,7 @@ export function TaskDueDateField({
             onChange={(event) => onChangeCustomDate(event.target.value)}
             aria-invalid={dateError !== null}
             aria-describedby={dateError !== null ? errorId : undefined}
-            className={`mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-[14px] tabular-nums text-slate-900 bg-white disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
+            className={`mt-1.5 pcc-native-dt-input w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-[16px] tabular-nums text-slate-900 bg-white disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
               dateError !== null
                 ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                 : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -146,7 +146,7 @@ export function TaskDueDateField({
             <p
               id={errorId}
               role="alert"
-              className="mt-1 text-[12px] font-medium text-red-600"
+              className="mt-1 text-[13px] font-medium text-red-600"
             >
               {dateError}
             </p>
@@ -169,8 +169,8 @@ export function TaskPriorityField({
   onChangePriority,
 }: TaskPriorityFieldProps) {
   return (
-    <div>
-      <span className="block text-[13px] font-semibold text-slate-800">
+    <div className="min-w-0">
+      <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
         Mức độ ưu tiên
       </span>
       <div
@@ -225,10 +225,10 @@ export function TaskFolderField({
   const errorId = `${id}-error`;
 
   return (
-    <div>
+    <div className="min-w-0">
       <label
         htmlFor={id}
-        className="block text-[13px] font-semibold text-slate-800"
+        className="block text-[14px] font-medium leading-[1.4] text-slate-800"
       >
         Hồ sơ liên quan
       </label>
@@ -240,7 +240,7 @@ export function TaskFolderField({
         onChange={(event) => onChangeFolderId(event.target.value)}
         aria-invalid={error !== null}
         aria-describedby={error !== null ? errorId : undefined}
-        className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
+        className={`mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[16px] leading-[1.5] text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
           error !== null
             ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
             : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'

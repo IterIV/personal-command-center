@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { findFolderProgressById } from '../selectors/dashboardSelectors';
 import { useDashboardState } from '../state/useDashboardState';
 import type {
@@ -26,6 +26,10 @@ import { QuickFolderModal } from './QuickFolderModal';
 import { QuickTaskModal } from './QuickTaskModal';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
 import { TaskPanel } from './TaskPanel';
+import {
+  ToastNotification,
+  type ToastDescriptor,
+} from './ToastNotification';
 import { WeeklyCalendar } from './WeeklyCalendar';
 
 interface DashboardPageProps {
@@ -74,6 +78,8 @@ export function DashboardPage({
     loadError,
     isRefreshing,
     actionError,
+    actionErrorId,
+    isRetryingActionError,
     togglingTaskIds,
     allFolders,
     allTasks,
@@ -95,6 +101,7 @@ export function DashboardPage({
     totalWeekAgendaCount,
     folderProgress,
     dashboardFeedback,
+    dashboardFeedbackId,
     setSortBy,
     setAgendaScope,
     createFolder,
@@ -105,6 +112,7 @@ export function DashboardPage({
     updateEvent,
     dismissDashboardFeedback,
     dismissActionError,
+    retryActionError,
     handleViewFeedbackTask,
     handleViewFeedbackEvent,
     toggleTaskCompletion,
@@ -492,23 +500,29 @@ export function DashboardPage({
 
   const folderDrawerPresence = useAnimatedPresence({
     isOpen: loadStatus === 'ready' && activeFolderProgress !== null,
-    enterDurationMs: 250,
-    exitDurationMs: 200,
+    enterDurationMs: 420,
+    exitDurationMs: 350,
+    enterAnimationName: 'pcc-drawer-slide-in',
+    exitAnimationName: 'pcc-drawer-slide-out',
     onExited: handleFolderDrawerExited,
   });
 
   const taskDrawerPresence = useAnimatedPresence({
     isOpen: loadStatus === 'ready' && selectedTask !== null,
-    enterDurationMs: 250,
-    exitDurationMs: 200,
+    enterDurationMs: 420,
+    exitDurationMs: 350,
+    enterAnimationName: 'pcc-drawer-slide-in',
+    exitAnimationName: 'pcc-drawer-slide-out',
     onExited: handleTaskDrawerExited,
   });
 
   const eventDrawerPresence = useAnimatedPresence({
     isOpen:
       loadStatus === 'ready' && selectedEvent !== null && selectedTask === null,
-    enterDurationMs: 250,
-    exitDurationMs: 200,
+    enterDurationMs: 420,
+    exitDurationMs: 350,
+    enterAnimationName: 'pcc-drawer-slide-in',
+    exitAnimationName: 'pcc-drawer-slide-out',
     onExited: handleEventDrawerExited,
   });
 
@@ -534,6 +548,127 @@ export function DashboardPage({
   const handleDashboardRefresh = useCallback(() => {
     handleRefresh();
   }, [handleRefresh]);
+
+  // Global floating toast arbitration (NF-01..NF-08):
+  // Priority order: error (persistent) > warning > info/success (3s).
+  // Never silently discards an actionable error when a success notification coexists.
+  const activeToast = useMemo<ToastDescriptor | null>(() => {
+    if (loadStatus !== 'ready') {
+      return null;
+    }
+
+    if (actionError !== null && actionErrorId !== null) {
+      return {
+        id: actionErrorId,
+        tone: 'error',
+        content: actionError,
+        actionLabel: 'Thử lại',
+        onAction: retryActionError,
+        actionDisabled: isRetryingActionError,
+        onDismiss: dismissActionError,
+      };
+    }
+
+    if (dashboardFeedback !== null && dashboardFeedbackId !== null) {
+      const content =
+        dashboardFeedback.entity === 'folder' ? (
+          <>
+            {dashboardFeedback.action === 'created'
+              ? 'Đã tạo hồ sơ '
+              : 'Đã lưu thay đổi cho hồ sơ '}
+            <span className="font-semibold text-slate-900">
+              “{dashboardFeedback.itemTitle}”
+            </span>
+            .
+          </>
+        ) : dashboardFeedback.entity === 'event' ? (
+          dashboardFeedback.isVisibleInCurrentFilter ? (
+            <>
+              {dashboardFeedback.action === 'created'
+                ? 'Đã tạo sự kiện '
+                : 'Đã lưu thay đổi cho sự kiện '}
+              <span className="font-semibold text-slate-900">
+                “{dashboardFeedback.itemTitle}”
+              </span>
+              .
+            </>
+          ) : (
+            <>
+              {dashboardFeedback.action === 'created'
+                ? 'Đã tạo sự kiện '
+                : 'Đã lưu thay đổi cho sự kiện '}
+              <span className="font-semibold text-slate-900">
+                “{dashboardFeedback.itemTitle}”
+              </span>
+              , nằm ngoài lịch đang xem.
+            </>
+          )
+        ) : dashboardFeedback.isVisibleInCurrentFilter ? (
+          <>
+            {dashboardFeedback.action === 'created'
+              ? 'Đã tạo công việc '
+              : 'Đã lưu thay đổi cho '}
+            <span className="font-semibold text-slate-900">
+              “{dashboardFeedback.itemTitle}”
+            </span>
+            .
+          </>
+        ) : (
+          <>
+            {dashboardFeedback.action === 'created'
+              ? 'Đã tạo '
+              : 'Đã lưu thay đổi cho '}
+            <span className="font-semibold text-slate-900">
+              “{dashboardFeedback.itemTitle}”
+            </span>
+            , nhưng không thuộc bộ lọc hiện tại.
+          </>
+        );
+
+      const actionLabel =
+        dashboardFeedback.entity === 'task' &&
+        !dashboardFeedback.isVisibleInCurrentFilter
+          ? 'Xem công việc'
+          : dashboardFeedback.entity === 'event' &&
+              !dashboardFeedback.isVisibleInCurrentFilter &&
+              dashboardFeedback.targetDate !== undefined
+            ? 'Xem sự kiện'
+            : undefined;
+
+      const onAction =
+        dashboardFeedback.entity === 'task' &&
+        !dashboardFeedback.isVisibleInCurrentFilter
+          ? handleViewFeedbackTask
+          : dashboardFeedback.entity === 'event' &&
+              !dashboardFeedback.isVisibleInCurrentFilter &&
+              dashboardFeedback.targetDate !== undefined
+            ? () => handleViewFeedbackEvent(dashboardFeedback.targetDate!)
+            : undefined;
+
+      return {
+        id: dashboardFeedbackId,
+        tone: 'success',
+        content,
+        actionLabel,
+        onAction,
+        onDismiss: dismissDashboardFeedback,
+      };
+    }
+
+    return null;
+  }, [
+    loadStatus,
+    actionError,
+    actionErrorId,
+    retryActionError,
+    isRetryingActionError,
+    dismissActionError,
+    dashboardFeedback,
+    dashboardFeedbackId,
+    handleViewFeedbackTask,
+    handleViewFeedbackEvent,
+    dismissDashboardFeedback,
+  ]);
 
   return (
     <div className="min-h-screen w-full bg-[#F4F6FA] text-slate-900 safe-area-shell">
@@ -599,146 +734,6 @@ export function DashboardPage({
           </section>
         ) : (
           <>
-            {actionError !== null && (
-              <div
-                role="alert"
-                className="px-3.5 py-2 rounded-xl bg-red-50 border border-red-200/90 flex items-center justify-between gap-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle
-                    className="w-4 h-4 text-red-600 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <p className="text-[13px] font-medium text-red-800 truncate">
-                    {actionError}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1 shrink-0 -my-1.5 -mr-1.5">
-                  <button
-                    type="button"
-                    onClick={handleDashboardRefresh}
-                    disabled={isRefreshing}
-                    className="min-h-[44px] px-3 rounded-lg text-[12.5px] font-semibold text-red-700 hover:bg-red-100/70 active:bg-red-200/60 disabled:opacity-60 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
-                  >
-                    Thử lại
-                  </button>
-                  <button
-                    type="button"
-                    onClick={dismissActionError}
-                    aria-label="Đóng thông báo lỗi"
-                    className="w-11 h-11 inline-flex items-center justify-center rounded-lg text-red-500 hover:bg-red-100/70 hover:text-red-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {dashboardFeedback !== null && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 flex items-center justify-between gap-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <CheckCircle2
-                className="w-4 h-4 text-emerald-600 shrink-0"
-                aria-hidden="true"
-              />
-              <p className="text-[13px] text-slate-700 truncate">
-                {dashboardFeedback.entity === 'folder' ? (
-                  <>
-                    {dashboardFeedback.action === 'created'
-                      ? 'Đã tạo hồ sơ '
-                      : 'Đã lưu thay đổi cho hồ sơ '}
-                    <span className="font-semibold text-slate-900">
-                      “{dashboardFeedback.itemTitle}”
-                    </span>
-                    .
-                  </>
-                ) : dashboardFeedback.entity === 'event' ? (
-                  dashboardFeedback.isVisibleInCurrentFilter ? (
-                    <>
-                      {dashboardFeedback.action === 'created'
-                        ? 'Đã tạo sự kiện '
-                        : 'Đã lưu thay đổi cho sự kiện '}
-                      <span className="font-semibold text-slate-900">
-                        “{dashboardFeedback.itemTitle}”
-                      </span>
-                      .
-                    </>
-                  ) : (
-                    <>
-                      {dashboardFeedback.action === 'created'
-                        ? 'Đã tạo sự kiện '
-                        : 'Đã lưu thay đổi cho sự kiện '}
-                      <span className="font-semibold text-slate-900">
-                        “{dashboardFeedback.itemTitle}”
-                      </span>
-                      , nằm ngoài lịch đang xem.
-                    </>
-                  )
-                ) : dashboardFeedback.isVisibleInCurrentFilter ? (
-                  <>
-                    {dashboardFeedback.action === 'created'
-                      ? 'Đã tạo công việc '
-                      : 'Đã lưu thay đổi cho '}
-                    <span className="font-semibold text-slate-900">
-                      “{dashboardFeedback.itemTitle}”
-                    </span>
-                    .
-                  </>
-                ) : (
-                  <>
-                    {dashboardFeedback.action === 'created'
-                      ? 'Đã tạo '
-                      : 'Đã lưu thay đổi cho '}
-                    <span className="font-semibold text-slate-900">
-                      “{dashboardFeedback.itemTitle}”
-                    </span>
-                    , nhưng không thuộc bộ lọc hiện tại.
-                  </>
-                )}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0 -my-1.5 -mr-1.5">
-              {dashboardFeedback.entity === 'task' &&
-                !dashboardFeedback.isVisibleInCurrentFilter && (
-                  <button
-                    type="button"
-                    onClick={handleViewFeedbackTask}
-                    className="min-h-[44px] px-3 rounded-lg text-[12.5px] font-semibold text-[#2563EB] hover:bg-blue-50 active:bg-blue-100/70 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                  >
-                    Xem công việc
-                  </button>
-                )}
-              {dashboardFeedback.entity === 'event' &&
-                !dashboardFeedback.isVisibleInCurrentFilter &&
-                dashboardFeedback.targetDate !== undefined && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleViewFeedbackEvent(dashboardFeedback.targetDate!)
-                    }
-                    className="min-h-[44px] px-3 rounded-lg text-[12.5px] font-semibold text-[#2563EB] hover:bg-blue-50 active:bg-blue-100/70 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                  >
-                    Xem sự kiện
-                  </button>
-                )}
-              <button
-                type="button"
-                onClick={dismissDashboardFeedback}
-                aria-label="Đóng thông báo"
-                className="w-11 h-11 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-
         <KPISummary
           metrics={kpiMetrics}
           activeKpiFilter={activeKpiFilter}
@@ -882,6 +877,8 @@ export function DashboardPage({
           onSubmit={handleCreateEventSubmit}
         />
       )}
+
+      <ToastNotification toast={activeToast} />
     </div>
   );
 }

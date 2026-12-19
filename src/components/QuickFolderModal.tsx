@@ -77,6 +77,8 @@ export function QuickFolderModal({
     isOpen: showUnsavedConfirm,
     enterDurationMs: 180,
     exitDurationMs: 150,
+    enterAnimationName: 'pcc-dialog-enter',
+    exitAnimationName: 'pcc-dialog-exit',
     onExited: handleConfirmDialogExited,
   });
 
@@ -278,7 +280,7 @@ export function QuickFolderModal({
     <div
       className="fixed inset-0 z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-center justify-center overflow-hidden touch-none overscroll-none"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !showUnsavedConfirm) {
+        if (event.target === event.currentTarget && !confirmPresence.isMounted) {
           requestClose();
         }
       }}
@@ -290,24 +292,24 @@ export function QuickFolderModal({
         aria-labelledby="quick-folder-modal-title"
         className="relative w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto touch-auto"
       >
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
-          <div>
+        <div className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-col gap-1 min-w-0">
+            <p className="text-[11px] font-semibold leading-[1.4] uppercase tracking-wider text-slate-500">
+              HỒ SƠ
+            </p>
             <h2
               id="quick-folder-modal-title"
-              className="text-[16px] font-semibold text-slate-900 tracking-tight"
+              className="text-[20px] font-semibold leading-[1.4] text-slate-900 tracking-tight truncate"
             >
-              {validDefaultParent !== '' ? 'Tạo hồ sơ con mới' : 'Tạo hồ sơ mới'}
+              {validDefaultParent !== '' ? 'Tạo hồ sơ con' : 'Tạo hồ sơ'}
             </h2>
-            <p className="text-[12px] text-slate-500 mt-0.5">
-              Chỉ cần nhập tên hồ sơ để tạo nhanh. Hỗ trợ tối đa 2 cấp hồ sơ.
-            </p>
           </div>
           <button
             type="button"
             onClick={requestClose}
             disabled={isSubmitting}
             aria-label="Đóng biểu mẫu tạo hồ sơ"
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -320,7 +322,7 @@ export function QuickFolderModal({
         >
           <fieldset
             disabled={isSubmitting}
-            className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-w-0 disabled:opacity-80"
+            className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 min-w-0 disabled:opacity-80"
           >
             {submitError !== null && (
               <div
@@ -330,10 +332,10 @@ export function QuickFolderModal({
                 {submitError}
               </div>
             )}
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="quick-folder-name"
-                className="block text-[13px] font-semibold text-slate-800"
+                className="block text-[14px] font-medium leading-[1.4] text-slate-800"
               >
                 Tên hồ sơ <span className="text-red-600">*</span>
               </label>
@@ -356,7 +358,7 @@ export function QuickFolderModal({
                 aria-describedby={
                   nameError !== null ? 'quick-folder-name-error' : undefined
                 }
-                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-white disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-2 ${
+                className={`mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 bg-white disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-2 ${
                   nameError !== null
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                     : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -366,17 +368,17 @@ export function QuickFolderModal({
                 <p
                   id="quick-folder-name-error"
                   role="alert"
-                  className="mt-1.5 text-[12px] font-medium text-red-600"
+                  className="mt-1.5 text-[13px] font-medium text-red-600"
                 >
                   {nameError}
                 </p>
               )}
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="quick-folder-parent"
-                className="block text-[13px] font-semibold text-slate-800"
+                className="block text-[14px] font-medium leading-[1.4] text-slate-800"
               >
                 Hồ sơ cấp trên
               </label>
@@ -392,7 +394,7 @@ export function QuickFolderModal({
                 aria-describedby={
                   parentError !== null ? 'quick-folder-parent-error' : undefined
                 }
-                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[14px] text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
+                className={`mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-white text-[16px] leading-[1.5] text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:ring-2 ${
                   parentError !== null
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                     : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -409,7 +411,7 @@ export function QuickFolderModal({
                 <p
                   id="quick-folder-parent-error"
                   role="alert"
-                  className="mt-1 text-[12px] font-medium text-red-600"
+                  className="mt-1 text-[13px] font-medium text-red-600"
                 >
                   {parentError}
                 </p>
@@ -434,10 +436,10 @@ export function QuickFolderModal({
               }}
             />
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="quick-folder-notes"
-                className="block text-[13px] font-semibold text-slate-800"
+                className="block text-[14px] font-medium leading-[1.4] text-slate-800"
               >
                 Ghi chú
               </label>
@@ -448,26 +450,26 @@ export function QuickFolderModal({
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 placeholder="Thêm mô tả hoặc ghi chú ngắn (không bắt buộc)"
-                className="mt-1.5 w-full min-h-[68px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                className="mt-1.5 w-full min-w-0 min-h-[72px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 resize-y disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
               />
             </div>
           </fieldset>
 
-          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-end gap-2 shrink-0">
+          <div className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2 shrink-0">
             <button
               type="button"
               onClick={requestClose}
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-[15px] font-semibold leading-[1.4] text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[120px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
-              {isSubmitting ? 'Đang lưu...' : 'Tạo hồ sơ'}
+              {isSubmitting ? 'Đang tạo...' : 'Tạo mới'}
             </button>
           </div>
         </form>

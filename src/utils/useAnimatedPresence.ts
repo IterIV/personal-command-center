@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { AnimationEvent } from 'react';
 
 export type PresenceState = 'UNMOUNTED' | 'ENTERING' | 'OPEN' | 'EXITING';
@@ -7,6 +13,8 @@ export interface UseAnimatedPresenceOptions {
   isOpen: boolean;
   enterDurationMs: number;
   exitDurationMs: number;
+  enterAnimationName?: string;
+  exitAnimationName?: string;
   onExited?: () => void;
 }
 
@@ -17,6 +25,8 @@ export interface AnimatedPresenceResult {
 }
 
 const FALLBACK_BUFFER_MS = 80;
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function prefersReducedMotion(): boolean {
   if (
@@ -37,6 +47,8 @@ export function useAnimatedPresence({
   isOpen,
   enterDurationMs,
   exitDurationMs,
+  enterAnimationName,
+  exitAnimationName,
   onExited,
 }: UseAnimatedPresenceOptions): AnimatedPresenceResult {
   const [state, setState] = useState<PresenceState>(() => {
@@ -63,7 +75,8 @@ export function useAnimatedPresence({
     onExitedRef.current?.();
   }, []);
 
-  useEffect(() => {
+  // Synchronous pre-paint transition eliminates first-frame layout/position flash
+  useIsomorphicLayoutEffect(() => {
     const current = stateRef.current;
 
     if (isOpen) {
@@ -135,16 +148,28 @@ export function useAnimatedPresence({
 
       const current = stateRef.current;
       if (current === 'ENTERING') {
+        if (
+          enterAnimationName !== undefined &&
+          event.animationName !== enterAnimationName
+        ) {
+          return;
+        }
         tokenRef.current += 1;
         setState('OPEN');
       } else if (current === 'EXITING') {
+        if (
+          exitAnimationName !== undefined &&
+          event.animationName !== exitAnimationName
+        ) {
+          return;
+        }
         const exitToken = tokenRef.current;
         tokenRef.current += 1;
         setState('UNMOUNTED');
         notifyExitedOnce(exitToken);
       }
     },
-    [notifyExitedOnce],
+    [enterAnimationName, exitAnimationName, notifyExitedOnce],
   );
 
   return {

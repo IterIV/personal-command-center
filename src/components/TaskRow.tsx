@@ -21,16 +21,16 @@ interface TaskRowProps {
 }
 
 const PRIORITY_TEXT_CLASS: Record<TaskPriority, string> = {
-  urgent: 'text-red-600 font-medium',
-  high: 'text-amber-600 font-medium',
-  normal: 'text-slate-500',
-  low: 'text-slate-400',
+  urgent: 'text-red-600 font-semibold',
+  high: 'text-amber-700 font-semibold',
+  normal: 'text-slate-600 font-medium',
+  low: 'text-slate-500',
 };
 
 const STATUS_TEXT_CLASS: Record<TaskStatus, string> = {
-  not_started: 'text-slate-400',
-  in_progress: 'text-[#2563EB]',
-  done: 'text-emerald-600',
+  not_started: 'text-slate-600',
+  in_progress: 'text-[#2563EB] font-medium',
+  done: 'text-emerald-700 font-medium',
 };
 
 export function TaskRow({
@@ -45,21 +45,21 @@ export function TaskRow({
   const dueInfo = formatRelativeDueLabel(task.dueDate, today, isDone);
 
   const dueDateColorClass = isDone
-    ? 'text-slate-400'
+    ? 'text-slate-500'
     : dueInfo.tone === 'none'
-      ? 'text-slate-400 font-normal'
+      ? 'text-slate-500 font-normal'
       : dueInfo.tone === 'overdue'
         ? 'text-red-600 font-semibold'
         : dueInfo.tone === 'today'
-          ? 'text-[#2563EB] font-medium'
+          ? 'text-[#2563EB] font-semibold'
           : dueInfo.tone === 'tomorrow' && task.priority === 'urgent'
-            ? 'text-red-600 font-medium'
+            ? 'text-red-600 font-semibold'
             : dueInfo.tone === 'tomorrow' && task.priority === 'high'
-              ? 'text-amber-600 font-medium'
-              : 'text-slate-500 font-medium';
+              ? 'text-amber-700 font-semibold'
+              : 'text-slate-600 font-medium';
 
   return (
-    <li className="min-h-[54px] py-2 flex items-center gap-1.5 transition-colors hover:bg-slate-50/70 -mx-2 px-2 rounded-lg">
+    <li className="min-h-[56px] py-2 flex items-center gap-1.5 transition-colors hover:bg-slate-50/70 -mx-2 px-2 rounded-lg">
       <button
         type="button"
         onClick={() => onToggleComplete(task.id)}
@@ -76,10 +76,10 @@ export function TaskRow({
         <span
           className={`w-[19px] h-[19px] rounded-[5px] border flex items-center justify-center transition-colors ${
             isDone
-              ? 'bg-emerald-600 border-emerald-600 text-white'
+              ? 'bg-emerald-700 border-emerald-700 text-white'
               : dueInfo.tone === 'overdue'
-                ? 'border-red-400 bg-white'
-                : 'border-slate-300 bg-white'
+                ? 'border-red-500 bg-white'
+                : 'border-slate-400 bg-white'
           }`}
         >
           {isDone && <Check className="w-3.5 h-3.5 stroke-[2.75]" aria-hidden="true" />}
@@ -94,15 +94,15 @@ export function TaskRow({
       >
         <div className="flex-1 min-w-0 py-0.5">
           <p
-            className={`text-[14.5px] leading-snug font-medium truncate ${
-              isDone ? 'line-through text-slate-400' : 'text-slate-900'
+            className={`text-[14.5px] leading-[1.45] font-medium truncate ${
+              isDone ? 'line-through text-slate-500' : 'text-slate-900'
             }`}
           >
             {task.title}
           </p>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-tight text-slate-500 min-w-0">
+          <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[1.4] text-slate-600 min-w-0">
             <span className="truncate">{folderLabel}</span>
-            <span className="text-slate-300 shrink-0" aria-hidden="true">
+            <span className="text-slate-400 shrink-0" aria-hidden="true">
               ·
             </span>
             <span className={`whitespace-nowrap shrink-0 ${STATUS_TEXT_CLASS[task.status]}`}>
@@ -113,13 +113,13 @@ export function TaskRow({
 
         <div className="shrink-0 pl-2 text-right flex flex-col items-end justify-center gap-0.5">
           <span
-            className={`text-[12px] leading-tight tabular-nums whitespace-nowrap ${dueDateColorClass}`}
+            className={`text-[13px] leading-[1.4] tabular-nums whitespace-nowrap ${dueDateColorClass}`}
           >
             {dueInfo.text}
           </span>
           <span
-            className={`text-[12px] leading-tight whitespace-nowrap ${
-              isDone ? 'text-slate-400' : PRIORITY_TEXT_CLASS[task.priority]
+            className={`text-[12px] leading-[1.4] whitespace-nowrap ${
+              isDone ? 'text-slate-500' : PRIORITY_TEXT_CLASS[task.priority]
             }`}
           >
             {PRIORITY_LABEL[task.priority]}

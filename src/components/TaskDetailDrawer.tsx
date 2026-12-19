@@ -127,6 +127,8 @@ export function TaskDetailDrawer({
     isOpen: pendingAction !== null && !isExiting,
     enterDurationMs: 180,
     exitDurationMs: 150,
+    enterAnimationName: 'pcc-dialog-enter',
+    exitAnimationName: 'pcc-dialog-exit',
     onExited: handleConfirmDialogExited,
   });
 
@@ -274,7 +276,7 @@ export function TaskDetailDrawer({
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
+      closeButtonRef.current?.focus({ preventScroll: true });
     });
     return () => {
       window.cancelAnimationFrame(frameId);
@@ -462,7 +464,8 @@ export function TaskDetailDrawer({
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
+      data-testid="task-detail-backdrop"
+      className={`fixed inset-0 z-50 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
         if (
           event.target === event.currentTarget &&
@@ -479,18 +482,21 @@ export function TaskDetailDrawer({
         aria-modal="true"
         aria-labelledby="task-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
+        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
       >
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              {isEditing ? 'Chỉnh sửa công việc' : 'Công việc'}
+        <div
+          className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
+          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        >
+          <div className="flex flex-col gap-1 min-w-0">
+            <p className="text-[11px] font-semibold leading-[1.4] uppercase tracking-wider text-slate-500">
+              CÔNG VIỆC
             </p>
             <h2
               id="task-detail-drawer-title"
-              className="text-[16px] font-semibold text-slate-900 tracking-tight truncate"
+              className="text-[20px] font-semibold leading-[1.4] text-slate-900 tracking-tight truncate"
             >
-              Chi tiết công việc
+              {isEditing ? 'Chỉnh sửa công việc' : 'Chi tiết công việc'}
             </h2>
           </div>
 
@@ -500,7 +506,7 @@ export function TaskDetailDrawer({
             onClick={() => requestAction({ type: 'close' })}
             disabled={isSubmitting || isExiting}
             aria-label="Đóng chi tiết công việc"
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -508,13 +514,14 @@ export function TaskDetailDrawer({
 
         {isEditing ? (
           <form
+            key="task-edit-mode"
             onSubmit={handleFormSubmit}
             noValidate
-            className="flex flex-col flex-1 min-h-0"
+            className="flex flex-col flex-1 min-h-0 pcc-mode-fade"
           >
             <fieldset
               disabled={isSubmitting}
-              className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-w-0 disabled:opacity-80"
+              className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 min-w-0 disabled:opacity-80"
             >
               {submitError !== null && (
                 <div
@@ -525,10 +532,10 @@ export function TaskDetailDrawer({
                 </div>
               )}
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="detail-task-title"
-                  className="block text-[13px] font-semibold text-slate-800"
+                  className="block text-[14px] font-medium leading-[1.4] text-slate-800"
                 >
                   Tên công việc <span className="text-red-600">*</span>
                 </label>
@@ -548,7 +555,7 @@ export function TaskDetailDrawer({
                   aria-describedby={
                     titleError !== null ? 'detail-task-title-error' : undefined
                   }
-                  className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-white disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-2 ${
+                  className={`mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 bg-white disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-2 ${
                     titleError !== null
                       ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                       : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -558,15 +565,15 @@ export function TaskDetailDrawer({
                   <p
                     id="detail-task-title-error"
                     role="alert"
-                    className="mt-1.5 text-[12px] font-medium text-red-600"
+                    className="mt-1.5 text-[13px] font-medium text-red-600"
                   >
                     {titleError}
                   </p>
                 )}
               </div>
 
-              <div>
-                <span className="block text-[13px] font-semibold text-slate-800">
+              <div className="min-w-0">
+                <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
                   Trạng thái
                 </span>
                 <div
@@ -584,10 +591,10 @@ export function TaskDetailDrawer({
                         aria-checked={isSelected}
                         disabled={isSubmitting}
                         onClick={() => setStatus(item)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        className={`min-h-[44px] px-2 rounded-xl border text-[13px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                           isSelected
                             ? STATUS_ACTIVE_STYLE[item]
-                            : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
+                            : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
                         }`}
                       >
                         {STATUS_LABEL[item]}
@@ -630,10 +637,10 @@ export function TaskDetailDrawer({
                 onChangeFolderId={setFolderId}
               />
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="detail-task-notes"
-                  className="block text-[13px] font-semibold text-slate-800"
+                  className="block text-[14px] font-medium leading-[1.4] text-slate-800"
                 >
                   Ghi chú
                 </label>
@@ -644,13 +651,13 @@ export function TaskDetailDrawer({
                   value={notes}
                   onChange={(event) => setNotes(event.target.value)}
                   placeholder="Thêm ghi chú công việc (không bắt buộc)"
-                  className="mt-1.5 w-full min-h-[80px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                  className="mt-1.5 w-full min-w-0 min-h-[84px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 resize-y disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
                 />
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="inline-flex items-center gap-1.5 text-slate-500">
-                  <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[13px] leading-[1.5]">
+                <span className="inline-flex items-center gap-1.5 text-slate-600">
+                  <Calendar className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                   <span>Ngày tạo</span>
                 </span>
                 <span
@@ -662,27 +669,35 @@ export function TaskDetailDrawer({
               </div>
             </fieldset>
 
-            <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+            <div
+              className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2 shrink-0"
+              style={{
+                paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+              }}
+            >
               <button
                 type="button"
                 onClick={() => requestAction({ type: 'cancel_edit' })}
                 disabled={isSubmitting}
-                className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-[15px] font-semibold leading-[1.4] text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={!isDirty || !isFormValid || isSubmitting}
-                className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
             </div>
           </form>
         ) : (
-          <div className="flex flex-col flex-1 min-h-0">
-            <div className="px-4 sm:px-5 py-4 space-y-5 overflow-y-auto overscroll-contain flex-1">
+          <div
+            key="task-view-mode"
+            className="flex flex-col flex-1 min-h-0 pcc-mode-fade"
+          >
+            <div className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
               {submitError !== null && (
                 <div
                   role="alert"
@@ -695,21 +710,21 @@ export function TaskDetailDrawer({
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold pcc-status-badge ${STATUS_BADGE_STYLE[task.status]}`}
+                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${STATUS_BADGE_STYLE[task.status]}`}
                   >
                     {STATUS_LABEL[task.status]}
                   </span>
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold pcc-status-badge ${PRIORITY_BADGE_STYLE[task.priority]}`}
+                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${PRIORITY_BADGE_STYLE[task.priority]}`}
                   >
                     Ưu tiên: {PRIORITY_LABEL[task.priority]}
                   </span>
                 </div>
 
                 <h3
-                  className={`text-[18px] font-bold leading-snug ${
+                  className={`text-[24px] font-semibold leading-[1.3] break-words ${
                     task.status === 'done'
-                      ? 'line-through text-slate-400'
+                      ? 'line-through text-slate-500'
                       : 'text-slate-900'
                   }`}
                 >
@@ -717,14 +732,14 @@ export function TaskDetailDrawer({
                 </h3>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/75 space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold text-slate-700">
+                  <span className="text-[14px] font-medium leading-[1.4] text-slate-700">
                     Chuyển trạng thái
                   </span>
                   {isSubmitting && (
                     <span className="text-[12px] font-medium text-[#2563EB]">
-                      Đang cập nhật...
+                      Đang lưu...
                     </span>
                   )}
                 </div>
@@ -742,10 +757,10 @@ export function TaskDetailDrawer({
                         aria-pressed={isSelected}
                         disabled={isSubmitting || isExiting}
                         onClick={() => void handleQuickStatusChange(item)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        className={`min-h-[44px] px-2 rounded-xl border text-[13px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                           isSelected
                             ? STATUS_ACTIVE_STYLE[item]
-                            : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
+                            : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
                         }`}
                       >
                         {STATUS_LABEL[item]}
@@ -755,9 +770,9 @@ export function TaskDetailDrawer({
                 </div>
               </div>
 
-              <div className="space-y-3 pt-1 border-t border-slate-100 text-[13.5px]">
+              <div className="space-y-3 pt-1 border-t border-slate-200/80 text-[14px] leading-[1.5]">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-500">Thời hạn</span>
+                  <span className="text-slate-600 font-medium">Thời hạn</span>
                   <span className="font-medium text-slate-900 tabular-nums">
                     {task.dueDate !== null
                       ? formatShortDayMonth(task.dueDate)
@@ -766,9 +781,9 @@ export function TaskDetailDrawer({
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium shrink-0">
                     <FolderClosed
-                      className="w-3.5 h-3.5 text-slate-400"
+                      className="w-4 h-4 text-slate-500"
                       aria-hidden="true"
                     />
                     <span>Hồ sơ liên quan</span>
@@ -780,17 +795,17 @@ export function TaskDetailDrawer({
 
                 {task.completedAt !== null && (
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-500">Ngày hoàn thành</span>
+                    <span className="text-slate-600 font-medium">Ngày hoàn thành</span>
                     <span className="font-medium text-emerald-700 tabular-nums">
                       {formatShortDayMonth(task.completedAt)}
                     </span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-500">
+                <div className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className="inline-flex items-center gap-1.5 text-slate-600">
                     <Calendar
-                      className="w-3.5 h-3.5 text-slate-400"
+                      className="w-3.5 h-3.5 text-slate-500"
                       aria-hidden="true"
                     />
                     <span>Ngày tạo</span>
@@ -804,30 +819,35 @@ export function TaskDetailDrawer({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100">
-                <p className="text-[12.5px] font-semibold text-slate-700">
+              <div className="pt-3 border-t border-slate-200/80">
+                <p className="text-[14px] font-medium leading-[1.4] text-slate-700">
                   Ghi chú
                 </p>
                 {task.notes.length > 0 ? (
-                  <p className="mt-1.5 text-[13.5px] text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  <p className="mt-1.5 text-[14px] text-slate-700 leading-[1.5] whitespace-pre-wrap break-words">
                     {task.notes}
                   </p>
                 ) : (
-                  <p className="mt-1.5 text-[13px] text-slate-400">
-                    Chưa có ghi chú cho công việc này.
+                  <p className="mt-1.5 text-[14px] leading-[1.5] text-slate-500">
+                    Chưa có ghi chú
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+            <div
+              className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center shrink-0"
+              style={{
+                paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+              }}
+            >
               <button
                 type="button"
                 onClick={startEditing}
                 disabled={isSubmitting || isExiting}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
-                <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
                 <span>Chỉnh sửa</span>
               </button>
             </div>

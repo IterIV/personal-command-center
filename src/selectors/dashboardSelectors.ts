@@ -47,7 +47,7 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
 
 export const EVENT_STATUS_LABEL: Record<EventStatus, string> = {
   scheduled: 'Đã lên lịch',
-  completed: 'Kết thúc',
+  completed: 'Đã kết thúc',
 };
 
 export const KPI_FILTER_LABEL: Record<KpiFilterKey, string> = {

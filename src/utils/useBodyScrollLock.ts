@@ -1,4 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 let activeLockCount = 0;
 let savedScrollY = 0;
@@ -69,7 +72,7 @@ function releaseBodyScrollLock(): void {
  * Prevents background page scrolling when interacting with modal/drawer overlays.
  */
 export function useBodyScrollLock(isLocked = true): void {
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!isLocked) {
       return;
     }

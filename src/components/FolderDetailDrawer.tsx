@@ -147,6 +147,8 @@ export function FolderDetailDrawer({
     isOpen: pendingAction !== null && !isExiting,
     enterDurationMs: 180,
     exitDurationMs: 150,
+    enterAnimationName: 'pcc-dialog-enter',
+    exitAnimationName: 'pcc-dialog-exit',
     onExited: handleConfirmDialogExited,
   });
 
@@ -285,7 +287,7 @@ export function FolderDetailDrawer({
     }
     const frameId = window.requestAnimationFrame(() => {
       if (drawerRef.current && !drawerRef.current.contains(document.activeElement)) {
-        closeButtonRef.current?.focus();
+        closeButtonRef.current?.focus({ preventScroll: true });
       }
     });
     return () => {
@@ -440,7 +442,8 @@ export function FolderDetailDrawer({
 
   return (
     <div
-      className={`fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
+      data-testid="folder-detail-backdrop"
+      className={`fixed inset-0 z-40 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
         if (
           !isSuspended &&
@@ -458,9 +461,37 @@ export function FolderDetailDrawer({
         aria-modal="true"
         aria-labelledby="folder-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
+        className={`fixed top-0 right-0 bottom-0 w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
       >
-        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 shrink-0">
+        <div
+          className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
+          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        >
+          <div className="flex flex-col gap-1 min-w-0">
+            <p className="text-[11px] font-semibold leading-[1.4] uppercase tracking-wider text-slate-500">
+              HỒ SƠ
+            </p>
+            <h2
+              id="folder-detail-drawer-title"
+              className="text-[20px] font-semibold leading-[1.4] text-slate-900 tracking-tight truncate"
+            >
+              {isEditing ? 'Chỉnh sửa hồ sơ' : 'Chi tiết hồ sơ'}
+            </h2>
+          </div>
+
+          <button
+            ref={closeButtonRef}
+            type="button"
+            onClick={() => requestAction({ type: 'close' })}
+            disabled={isSubmitting || isExiting}
+            aria-label="Đóng chi tiết hồ sơ"
+            className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4">
           {parentFolder !== null && (
             <button
               type="button"
@@ -470,45 +501,20 @@ export function FolderDetailDrawer({
                   targetFolderId: parentFolder.id,
                 })
               }
-              className="inline-flex items-center gap-1.5 min-h-[44px] -ml-2 -mt-1 px-2 rounded-lg text-[12.5px] font-semibold text-[#2563EB] hover:bg-blue-50/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="inline-flex items-center gap-1.5 min-h-[44px] -ml-2 -my-1 px-2 rounded-lg text-[13px] font-semibold text-[#2563EB] hover:bg-blue-50/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">Quay lại: {parentFolder.name}</span>
             </button>
           )}
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
-              </p>
-              <h2
-                id="folder-detail-drawer-title"
-                className="text-[16px] font-semibold text-slate-900 tracking-tight truncate"
-              >
-                Chi tiết hồ sơ
-              </h2>
-            </div>
-
-            <button
-              ref={closeButtonRef}
-              type="button"
-              onClick={() => requestAction({ type: 'close' })}
-              disabled={isSubmitting || isExiting}
-              aria-label="Đóng chi tiết hồ sơ"
-              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
-            >
-              <X className="w-5 h-5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 space-y-5">
           {isEditing ? (
             <form
+              key="folder-edit-mode"
               id="folder-edit-form"
               onSubmit={handleEditSubmit}
               noValidate
+              className="pcc-mode-fade"
             >
               <fieldset
                 disabled={isSubmitting}
@@ -522,10 +528,10 @@ export function FolderDetailDrawer({
                     {submitError}
                   </div>
                 )}
-                <div>
+                <div className="min-w-0">
                 <label
                   htmlFor="edit-folder-name"
-                  className="block text-[13px] font-semibold text-slate-800"
+                  className="block text-[14px] font-medium leading-[1.4] text-slate-800"
                 >
                   Tên hồ sơ <span className="text-red-600">*</span>
                 </label>
@@ -545,7 +551,7 @@ export function FolderDetailDrawer({
                   aria-describedby={
                     nameError !== null ? 'edit-folder-name-error' : undefined
                   }
-                  className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+                  className={`mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[16px] leading-[1.5] text-slate-900 bg-white focus:outline-none focus:ring-2 ${
                     nameError !== null
                       ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                       : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
@@ -555,7 +561,7 @@ export function FolderDetailDrawer({
                   <p
                     id="edit-folder-name-error"
                     role="alert"
-                    className="mt-1.5 text-[12px] font-medium text-red-600"
+                    className="mt-1.5 text-[13px] font-medium text-red-600"
                   >
                     {nameError}
                   </p>
@@ -580,10 +586,10 @@ export function FolderDetailDrawer({
                 }}
               />
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="edit-folder-notes"
-                  className="block text-[13px] font-semibold text-slate-800"
+                  className="block text-[14px] font-medium leading-[1.4] text-slate-800"
                 >
                   Ghi chú
                 </label>
@@ -594,27 +600,27 @@ export function FolderDetailDrawer({
                   value={notes}
                   onChange={(event) => setNotes(event.target.value)}
                   placeholder="Thêm ghi chú hồ sơ (không bắt buộc)"
-                  className="mt-1.5 w-full min-h-[80px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                  className="mt-1.5 w-full min-w-0 min-h-[84px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 resize-y focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
                 />
               </div>
 
-              <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[12.5px]">
+              <div className="pt-3 border-t border-slate-200/80 space-y-1.5 text-[13px] leading-[1.5]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">Phân cấp hồ sơ</span>
+                  <span className="text-slate-600">Phân cấp hồ sơ</span>
                   <span className="font-medium text-slate-700">
                     {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
                   </span>
                 </div>
                 {parentFolder !== null && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">Hồ sơ cấp trên</span>
+                    <span className="text-slate-600">Hồ sơ cấp trên</span>
                     <span className="font-medium text-slate-700 truncate">
                       {parentFolder.name}
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">Ngày tạo</span>
+                  <span className="text-slate-600">Ngày tạo</span>
                   <span className="font-medium text-slate-700 tabular-nums">
                     {formatCreatedAtVietnam(folder.createdAt)}
                   </span>
@@ -623,13 +629,18 @@ export function FolderDetailDrawer({
               </fieldset>
             </form>
           ) : (
-            <>
+            <div key="folder-view-mode" className="space-y-4 pcc-mode-fade">
               {/* Overview section */}
               <div className="space-y-3">
                 <div>
-                  <h3 className="text-[18px] font-bold text-slate-900 leading-snug">
-                    {folder.name}
-                  </h3>
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="flex-1 min-w-0 text-[24px] font-semibold text-slate-900 leading-[1.3] break-words">
+                      {folder.name}
+                    </h3>
+                    <span className="shrink-0 whitespace-nowrap inline-flex items-center px-2.5 py-1 mt-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[12px] font-semibold leading-[1.4] text-slate-700">
+                      {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
+                    </span>
+                  </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
                     {parentFolder !== null && (
                       <>
@@ -752,20 +763,10 @@ export function FolderDetailDrawer({
                       onClick={() => onOpenCreateChildFolder(folder.id)}
                       className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                     >
-                      <FolderPlus className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                      <FolderPlus className="w-4 h-4 text-slate-600" aria-hidden="true" />
                       <span>Hồ sơ con</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    disabled={isExiting}
-                    onClick={startEditing}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                  >
-                    <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                    <span>Chỉnh sửa</span>
-                  </button>
                 </div>
               </div>
 
@@ -773,10 +774,10 @@ export function FolderDetailDrawer({
               {isRootFolder && (
                 <section aria-label="Danh sách hồ sơ con" className="pt-3 border-t border-slate-100">
                   <div className="flex items-baseline justify-between gap-2">
-                    <h4 className="text-[14px] font-semibold text-slate-900">
+                    <h4 className="text-[16px] font-semibold leading-[1.5] text-slate-900">
                       Hồ sơ con
                     </h4>
-                    <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                    <span className="text-[13px] font-medium text-slate-600 tabular-nums">
                       {children.length} hồ sơ
                     </span>
                   </div>
@@ -909,16 +910,16 @@ export function FolderDetailDrawer({
                 className="pt-3 border-t border-slate-100"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="text-[14px] font-semibold text-slate-900">
+                  <h4 className="text-[16px] font-semibold leading-[1.5] text-slate-900">
                     Công việc trực thuộc
                   </h4>
-                  <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                  <span className="text-[13px] font-medium text-slate-600 tabular-nums">
                     {directTasks.length} mục
                   </span>
                 </div>
 
                 {directTasks.length === 0 ? (
-                  <p className="mt-2.5 text-[13px] text-slate-400">
+                  <p className="mt-2.5 text-[14px] text-slate-500">
                     Chưa có công việc trực thuộc hồ sơ này.
                   </p>
                 ) : (
@@ -944,16 +945,16 @@ export function FolderDetailDrawer({
                 className="pt-3 border-t border-slate-100"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="text-[14px] font-semibold text-slate-900">
+                  <h4 className="text-[16px] font-semibold leading-[1.5] text-slate-900">
                     Sự kiện thuộc hồ sơ
                   </h4>
-                  <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                  <span className="text-[13px] font-medium text-slate-600 tabular-nums">
                     {folderEvents.length} mục
                   </span>
                 </div>
 
                 {folderEvents.length === 0 ? (
-                  <p className="mt-2.5 text-[13px] text-slate-400">
+                  <p className="mt-2.5 text-[14px] text-slate-500">
                     Chưa có sự kiện nào gắn với hồ sơ này.
                   </p>
                 ) : (
@@ -983,23 +984,23 @@ export function FolderDetailDrawer({
                             <div className="flex-1 min-w-0">
                               <div className="flex items-baseline justify-between gap-2">
                                 <p
-                                  className={`text-[13.5px] font-medium truncate ${
+                                  className={`text-[14px] font-medium truncate ${
                                     isEventDone
-                                      ? 'line-through text-slate-400'
+                                      ? 'line-through text-slate-500'
                                       : 'text-slate-900'
                                   }`}
                                 >
                                   {eventItem.title}
                                 </p>
-                                <span className="text-[11.5px] text-slate-500 tabular-nums whitespace-nowrap shrink-0">
+                                <span className="text-[12px] text-slate-600 tabular-nums whitespace-nowrap shrink-0">
                                   {formatShortDayMonth(eventItem.date)} · {timeText}
                                 </span>
                               </div>
-                              <p className="mt-0.5 text-[12px] text-slate-500 truncate">
+                              <p className="mt-0.5 text-[13px] text-slate-600 truncate">
                                 <span
                                   className={
                                     isEventDone
-                                      ? 'text-emerald-600 font-medium'
+                                      ? 'text-emerald-700 font-medium'
                                       : 'text-[#2563EB] font-medium'
                                   }
                                 >
@@ -1022,17 +1023,22 @@ export function FolderDetailDrawer({
                   </ul>
                 )}
               </section>
-            </>
+            </div>
           )}
         </div>
 
-        {isEditing && (
-          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+        {isEditing ? (
+          <div
+            className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2 shrink-0"
+            style={{
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+            }}
+          >
             <button
               type="button"
               onClick={() => requestAction({ type: 'cancel_edit' })}
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-[15px] font-semibold leading-[1.4] text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
@@ -1040,9 +1046,26 @@ export function FolderDetailDrawer({
               type="submit"
               form="folder-edit-form"
               disabled={!isDirty || !isFormValid || isSubmitting}
-              className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
+            </button>
+          </div>
+        ) : (
+          <div
+            className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center shrink-0"
+            style={{
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+            }}
+          >
+            <button
+              type="button"
+              disabled={isExiting}
+              onClick={startEditing}
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
+              <span>Chỉnh sửa</span>
             </button>
           </div>
         )}

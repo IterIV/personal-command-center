@@ -52,6 +52,21 @@ import {
 
 export type DashboardLoadStatus = 'loading' | 'ready' | 'error';
 
+export type ActionErrorSource =
+  | { kind: 'refresh' }
+  | { kind: 'toggle_task'; taskId: string };
+
+interface ActionErrorRecord {
+  id: string;
+  message: string;
+  source: ActionErrorSource;
+}
+
+interface DashboardFeedbackRecord {
+  id: string;
+  feedback: DashboardFeedback;
+}
+
 export interface UseDashboardStateOptions {
   onSessionExpired?: () => void;
 }
@@ -97,7 +112,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   const [loadStatus, setLoadStatus] = useState<DashboardLoadStatus>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionErrorRecord, setActionErrorRecord] =
+    useState<ActionErrorRecord | null>(null);
   const [togglingTaskIds, setTogglingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
@@ -116,8 +132,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   );
   const [agendaScope, setAgendaScope] = useState<AgendaScope>('selected_day');
 
-  const [dashboardFeedback, setDashboardFeedback] =
-    useState<DashboardFeedback | null>(null);
+  const [dashboardFeedbackRecord, setDashboardFeedbackRecord] =
+    useState<DashboardFeedbackRecord | null>(null);
 
   const onSessionExpiredRef = useRef(options.onSessionExpired);
   onSessionExpiredRef.current = options.onSessionExpired;
@@ -127,6 +143,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const togglingTaskIdsRef = useRef<Set<string>>(new Set());
+  const notificationSeqRef = useRef(0);
+  const actionErrorRecordRef = useRef<ActionErrorRecord | null>(null);
 
   const datasetRef = useRef(dataset);
   datasetRef.current = dataset;
@@ -156,6 +174,43 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     onSessionExpiredRef.current?.();
   }, []);
 
+  const reportActionError = useCallback(
+    (message: string, source: ActionErrorSource) => {
+      const next: ActionErrorRecord = {
+        id: `error:${++notificationSeqRef.current}`,
+        message,
+        source,
+      };
+      actionErrorRecordRef.current = next;
+      setActionErrorRecord(next);
+      setDashboardFeedbackRecord(null);
+    },
+    [],
+  );
+
+  const resolveActionError = useCallback(
+    (matches: (source: ActionErrorSource) => boolean) => {
+      const current = actionErrorRecordRef.current;
+      if (current !== null && matches(current.source)) {
+        actionErrorRecordRef.current = null;
+        setActionErrorRecord((prev) =>
+          prev !== null && prev.id === current.id ? null : prev,
+        );
+      }
+    },
+    [],
+  );
+
+  const reportDashboardFeedback = useCallback((feedback: DashboardFeedback) => {
+    if (actionErrorRecordRef.current !== null) {
+      return;
+    }
+    setDashboardFeedbackRecord({
+      id: `success:${++notificationSeqRef.current}`,
+      feedback,
+    });
+  }, []);
+
   const loadSnapshot = useCallback(
     async (mode: 'initial' | 'refresh') => {
       if (loadAbortRef.current !== null) {
@@ -170,7 +225,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         setLoadError(null);
       } else {
         setIsRefreshing(true);
-        setActionError(null);
       }
 
       try {
@@ -190,7 +244,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
             setLoadError(result.message);
             setLoadStatus('error');
           } else {
-            setActionError(result.message);
+            reportActionError(result.message, { kind: 'refresh' });
           }
           return;
         }
@@ -202,7 +256,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         setDataset({ folders, tasks, events });
         setToday(serverToday);
         setLoadError(null);
-        setActionError(null);
+        resolveActionError((source) => source.kind === 'refresh');
         setLoadStatus('ready');
 
         if (isFirstLoad) {
@@ -222,7 +276,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           setLoadError(fallbackMessage);
           setLoadStatus('error');
         } else {
-          setActionError(fallbackMessage);
+          reportActionError(fallbackMessage, { kind: 'refresh' });
         }
       } finally {
         if (loadAbortRef.current === controller) {
@@ -233,7 +287,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         }
       }
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportActionError, resolveActionError],
   );
 
   useEffect(() => {
@@ -248,18 +302,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     };
   }, [loadSnapshot]);
 
-  useEffect(() => {
-    if (dashboardFeedback === null) {
-      return;
-    }
-    const timeoutMs = dashboardFeedback.isVisibleInCurrentFilter ? 4500 : 8000;
-    const timer = window.setTimeout(() => {
-      setDashboardFeedback(null);
-    }, timeoutMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [dashboardFeedback]);
+  // Auto-dismiss lifecycle for dashboardFeedback is owned by ToastNotification (NF-04: 3s).
 
   const createFolder = useCallback(
     async (
@@ -314,8 +357,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         folders: upsertFolderById(prev.folders, createdFolder),
       }));
-      setActionError(null);
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'folder',
         action: 'created',
         itemId: createdFolder.id,
@@ -325,7 +367,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const updateFolder = useCallback(
@@ -366,8 +408,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         folders: upsertFolderById(prev.folders, updatedFolder),
       }));
-      setActionError(null);
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'folder',
         action: 'updated',
         itemId: updatedFolder.id,
@@ -377,7 +418,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const createTask = useCallback(
@@ -431,7 +472,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         tasks: upsertTaskAtTopById(prev.tasks, createdTask),
       }));
-      setActionError(null);
 
       const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
@@ -441,7 +481,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ctx.activeKpiFilter,
       );
 
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'task',
         action: 'created',
         itemId: createdTask.id,
@@ -451,7 +491,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const updateTask = useCallback(
@@ -503,7 +543,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         tasks: upsertTaskAtTopById(prev.tasks, updatedTask),
       }));
-      setActionError(null);
 
       const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
@@ -513,7 +552,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ctx.activeKpiFilter,
       );
 
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'task',
         action: 'updated',
         itemId: updatedTask.id,
@@ -523,7 +562,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const createEvent = useCallback(
@@ -601,7 +640,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         events: upsertEventById(prev.events, createdEvent),
       }));
-      setActionError(null);
 
       const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
@@ -611,7 +649,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ctx.agendaScope,
       );
 
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'event',
         action: 'created',
         itemId: createdEvent.id,
@@ -622,7 +660,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const updateEvent = useCallback(
@@ -715,7 +753,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ...prev,
         events: upsertEventById(prev.events, updatedEvent),
       }));
-      setActionError(null);
 
       const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
@@ -725,7 +762,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         ctx.agendaScope,
       );
 
-      setDashboardFeedback({
+      reportDashboardFeedback({
         entity: 'event',
         action: 'updated',
         itemId: updatedEvent.id,
@@ -736,21 +773,22 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       return { ok: true };
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportDashboardFeedback],
   );
 
   const dismissDashboardFeedback = useCallback(() => {
-    setDashboardFeedback(null);
+    setDashboardFeedbackRecord(null);
   }, []);
 
   const dismissActionError = useCallback(() => {
-    setActionError(null);
+    actionErrorRecordRef.current = null;
+    setActionErrorRecord(null);
   }, []);
 
   const handleViewFeedbackTask = useCallback(() => {
     setActiveKpiFilter(null);
     setActiveTab('all');
-    setDashboardFeedback(null);
+    setDashboardFeedbackRecord(null);
   }, []);
 
   const handleViewFeedbackEvent = useCallback((targetDate: IsoDateString) => {
@@ -760,7 +798,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     setWeekStartMonday(getWeekStartMonday(targetDate));
     setSelectedDate(targetDate);
     setAgendaScope('selected_day');
-    setDashboardFeedback(null);
+    setDashboardFeedbackRecord(null);
   }, []);
 
   const toggleTaskCompletion = useCallback(
@@ -771,7 +809,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
       togglingTaskIdsRef.current.add(taskId);
       setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
-      setActionError(null);
 
       try {
         const result = await toggleTaskCompletionApi(taskId);
@@ -785,7 +822,10 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
             notifySessionExpired();
             return;
           }
-          setActionError(result.message);
+          reportActionError(result.message, {
+            kind: 'toggle_task',
+            taskId,
+          });
           return;
         }
 
@@ -796,6 +836,10 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
             task.id === updatedTask.id ? updatedTask : task,
           ),
         }));
+        resolveActionError(
+          (source) =>
+            source.kind === 'toggle_task' && source.taskId === taskId,
+        );
       } finally {
         togglingTaskIdsRef.current.delete(taskId);
         if (isMountedRef.current) {
@@ -803,8 +847,20 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         }
       }
     },
-    [notifySessionExpired],
+    [notifySessionExpired, reportActionError, resolveActionError],
   );
+
+  const retryActionError = useCallback(() => {
+    const current = actionErrorRecordRef.current;
+    if (current === null) {
+      return;
+    }
+    if (current.source.kind === 'refresh') {
+      void loadSnapshot(hasLoadedOnceRef.current ? 'refresh' : 'initial');
+      return;
+    }
+    void toggleTaskCompletion(current.source.taskId);
+  }, [loadSnapshot, toggleTaskCompletion]);
 
   const handleSelectTab = useCallback((tab: TaskFilterTab) => {
     setActiveKpiFilter(null);
@@ -948,12 +1004,25 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     ],
   );
 
+  const actionError = actionErrorRecord?.message ?? null;
+  const actionErrorId = actionErrorRecord?.id ?? null;
+  const isRetryingActionError =
+    actionErrorRecord === null
+      ? false
+      : actionErrorRecord.source.kind === 'refresh'
+        ? isRefreshing
+        : togglingTaskIds.has(actionErrorRecord.source.taskId);
+  const dashboardFeedback = dashboardFeedbackRecord?.feedback ?? null;
+  const dashboardFeedbackId = dashboardFeedbackRecord?.id ?? null;
+
   return {
     today,
     loadStatus,
     loadError,
     isRefreshing,
     actionError,
+    actionErrorId,
+    isRetryingActionError,
     togglingTaskIds,
     allFolders: dataset.folders,
     allTasks: dataset.tasks,
@@ -975,6 +1044,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     totalWeekAgendaCount,
     folderProgress,
     dashboardFeedback,
+    dashboardFeedbackId,
     setSortBy,
     setAgendaScope,
     createFolder,
@@ -985,6 +1055,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     updateEvent,
     dismissDashboardFeedback,
     dismissActionError,
+    retryActionError,
     handleViewFeedbackTask,
     handleViewFeedbackEvent,
     toggleTaskCompletion,

@@ -5,17 +5,24 @@
 }
 
 :root {
-  /* Native Motion Foundation tokens (Baseline) */
-  --pcc-motion-drawer-enter: 250ms;
-  --pcc-motion-drawer-exit: 200ms;
-  --pcc-motion-backdrop: 200ms;
+  /* Native Motion Foundation tokens (UIUX-FINAL-POLISH-01) */
+  --pcc-motion-drawer-enter: 420ms;
+  --pcc-motion-drawer-exit: 350ms;
+  --pcc-motion-backdrop-enter: 320ms;
+  --pcc-motion-backdrop-exit: 300ms;
   --pcc-motion-dialog-enter: 180ms;
   --pcc-motion-dialog-exit: 150ms;
+  --pcc-motion-toast-enter: 240ms;
+  --pcc-motion-toast-exit: 180ms;
+  --pcc-motion-toggle: 180ms;
+  --pcc-motion-collapse: 220ms;
+  --pcc-motion-mode-fade: 180ms;
   --pcc-motion-status: 180ms;
   --pcc-motion-progress: 350ms;
   --pcc-motion-press: 120ms;
+  --pcc-motion-color: 150ms;
   --pcc-motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --pcc-motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --pcc-motion-ease-exit: cubic-bezier(0.4, 0, 0.2, 1);
   --pcc-motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -105,6 +112,37 @@
   }
 }
 
+@keyframes pcc-toast-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pcc-toast-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes pcc-mode-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @layer utilities {
   .pcc-drawer-enter {
     animation: pcc-drawer-slide-in var(--pcc-motion-drawer-enter) var(--pcc-motion-ease-out) both;
@@ -112,16 +150,16 @@
   }
 
   .pcc-drawer-exit {
-    animation: pcc-drawer-slide-out var(--pcc-motion-drawer-exit) var(--pcc-motion-ease-in) both;
+    animation: pcc-drawer-slide-out var(--pcc-motion-drawer-exit) var(--pcc-motion-ease-exit) both;
     will-change: transform;
   }
 
   .pcc-backdrop-enter {
-    animation: pcc-backdrop-fade-in var(--pcc-motion-backdrop) var(--pcc-motion-ease-out) both;
+    animation: pcc-backdrop-fade-in var(--pcc-motion-backdrop-enter) var(--pcc-motion-ease-out) both;
   }
 
   .pcc-backdrop-exit {
-    animation: pcc-backdrop-fade-out var(--pcc-motion-backdrop) var(--pcc-motion-ease-in) both;
+    animation: pcc-backdrop-fade-out var(--pcc-motion-backdrop-exit) var(--pcc-motion-ease-exit) both;
   }
 
   .pcc-dialog-enter {
@@ -130,13 +168,67 @@
   }
 
   .pcc-dialog-exit {
-    animation: pcc-dialog-exit var(--pcc-motion-dialog-exit) var(--pcc-motion-ease-in) both;
+    animation: pcc-dialog-exit var(--pcc-motion-dialog-exit) var(--pcc-motion-ease-exit) both;
     will-change: transform, opacity;
+  }
+
+  .pcc-toast-enter {
+    animation: pcc-toast-enter var(--pcc-motion-toast-enter) var(--pcc-motion-ease-out) both;
+    will-change: transform, opacity;
+  }
+
+  .pcc-toast-exit {
+    animation: pcc-toast-exit var(--pcc-motion-toast-exit) var(--pcc-motion-ease-exit) both;
+    will-change: transform, opacity;
+  }
+
+  .pcc-mode-fade {
+    animation: pcc-mode-fade-in var(--pcc-motion-mode-fade) var(--pcc-motion-ease-standard) both;
+  }
+
+  .pcc-toggle-track {
+    transition-property: background-color, border-color;
+    transition-duration: var(--pcc-motion-toggle);
+    transition-timing-function: var(--pcc-motion-ease-standard);
+  }
+
+  .pcc-toggle-thumb {
+    transition-property: transform;
+    transition-duration: var(--pcc-motion-toggle);
+    transition-timing-function: var(--pcc-motion-ease-out);
+  }
+
+  .pcc-collapse {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition-property: grid-template-rows, opacity;
+    transition-duration: var(--pcc-motion-collapse);
+    transition-timing-function: var(--pcc-motion-ease-out);
+  }
+
+  .pcc-collapse[data-collapsed="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  .pcc-collapse-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  .pcc-native-dt-input {
+    display: block;
+    min-width: 0;
+    min-inline-size: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    font-size: 16px;
+    line-height: 1.5;
   }
 
   .pcc-press {
     transition-property: transform, background-color, border-color, color;
-    transition-duration: var(--pcc-motion-press), 150ms, 150ms, 150ms;
+    transition-duration: var(--pcc-motion-press), var(--pcc-motion-color), var(--pcc-motion-color), var(--pcc-motion-color);
     transition-timing-function: var(--pcc-motion-ease-standard);
   }
 
@@ -171,12 +263,19 @@
   :root {
     --pcc-motion-drawer-enter: 0ms;
     --pcc-motion-drawer-exit: 0ms;
-    --pcc-motion-backdrop: 0ms;
+    --pcc-motion-backdrop-enter: 0ms;
+    --pcc-motion-backdrop-exit: 0ms;
     --pcc-motion-dialog-enter: 0ms;
     --pcc-motion-dialog-exit: 0ms;
+    --pcc-motion-toast-enter: 0ms;
+    --pcc-motion-toast-exit: 0ms;
+    --pcc-motion-toggle: 0ms;
+    --pcc-motion-collapse: 0ms;
+    --pcc-motion-mode-fade: 0ms;
     --pcc-motion-status: 0ms;
     --pcc-motion-progress: 0ms;
     --pcc-motion-press: 0ms;
+    --pcc-motion-color: 0ms;
   }
 
   .pcc-drawer-enter,
@@ -184,7 +283,10 @@
   .pcc-backdrop-enter,
   .pcc-backdrop-exit,
   .pcc-dialog-enter,
-  .pcc-dialog-exit {
+  .pcc-dialog-exit,
+  .pcc-toast-enter,
+  .pcc-toast-exit,
+  .pcc-mode-fade {
     animation: none !important;
     will-change: auto;
   }
@@ -192,7 +294,10 @@
   .pcc-press,
   .pcc-status-btn,
   .pcc-status-badge,
-  .pcc-progress-bar {
+  .pcc-progress-bar,
+  .pcc-toggle-track,
+  .pcc-toggle-thumb,
+  .pcc-collapse {
     transition-duration: 0.01ms !important;
   }
 

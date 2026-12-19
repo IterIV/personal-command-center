@@ -152,6 +152,56 @@ export function isEndTimeAfterStartTime(
   return endMinutes > startMinutes;
 }
 
+export function formatDurationVietnamese(
+  startTime: string | null,
+  endTime: string | null,
+): string | null {
+  if (startTime === null || endTime === null) {
+    return null;
+  }
+  const startMinutes = parseTimeToMinutes(startTime);
+  const endMinutes = parseTimeToMinutes(endTime);
+  if (
+    startMinutes === null ||
+    endMinutes === null ||
+    endMinutes <= startMinutes
+  ) {
+    return null;
+  }
+
+  const totalMinutes = endMinutes - startMinutes;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (hours > 0 && minutes > 0) {
+    return `${hours} giờ ${minutes} phút`;
+  }
+  if (hours > 0) {
+    return `${hours} giờ`;
+  }
+  return `${minutes} phút`;
+}
+
+export function getCalendarTileParts(isoDate: IsoDateString): {
+  monthLabel: string;
+  dayNumber: string;
+  weekdayLabel: string;
+  fullDateLabel: string;
+} {
+  const date = parseIsoDateToUtc(isoDate);
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  const monthNum = date.getUTCMonth() + 1;
+  const monthPadded = String(monthNum).padStart(2, '0');
+  const year = date.getUTCFullYear();
+  const weekday = VIETNAMESE_WEEKDAYS_FULL[date.getUTCDay()];
+  return {
+    monthLabel: `Tháng ${monthNum}`,
+    dayNumber: day,
+    weekdayLabel: weekday,
+    fullDateLabel: `${weekday}, ${day}/${monthPadded}/${year}`,
+  };
+}
+
 export function getCurrentTimestampInVietnam(now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: APP_TIMEZONE,
