@@ -3,14 +3,19 @@ import { AlertCircle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { findFolderProgressById } from '../selectors/dashboardSelectors';
 import { useDashboardState } from '../state/useDashboardState';
 import type {
+  CalendarEvent,
   CreateEventInput,
   CreateFolderInput,
   CreateTaskInput,
+  Folder,
+  FolderProgress,
   MutationResult,
+  Task,
   UpdateEventInput,
   UpdateFolderInput,
   UpdateTaskInput,
 } from '../types/dashboard';
+import { useAnimatedPresence } from '../utils/useAnimatedPresence';
 import { DashboardHeader } from './DashboardHeader';
 import { EventDetailDrawer } from './EventDetailDrawer';
 import { FolderDetailDrawer } from './FolderDetailDrawer';
@@ -151,6 +156,36 @@ export function DashboardPage({
       ) ?? null
     );
   }, [activeFolderProgress, allFolders]);
+
+  const lastFolderProgressRef = useRef<FolderProgress | null>(null);
+  const lastParentFolderRef = useRef<Folder | null>(null);
+  const lastTaskRef = useRef<Task | null>(null);
+  const lastEventRef = useRef<CalendarEvent | null>(null);
+
+  if (activeFolderProgress !== null) {
+    lastFolderProgressRef.current = activeFolderProgress;
+    lastParentFolderRef.current = activeParentFolder;
+  }
+  if (selectedTask !== null) {
+    lastTaskRef.current = selectedTask;
+  }
+  if (selectedEvent !== null) {
+    lastEventRef.current = selectedEvent;
+  }
+
+  const overlayOpenStateRef = useRef({
+    hasFolder: false,
+    hasTask: false,
+    hasEvent: false,
+    hasModal: false,
+  });
+  overlayOpenStateRef.current = {
+    hasFolder: loadStatus === 'ready' && activeFolderProgress !== null,
+    hasTask: loadStatus === 'ready' && selectedTask !== null,
+    hasEvent:
+      loadStatus === 'ready' && selectedEvent !== null && selectedTask === null,
+    hasModal: isCreateTaskOpen || isCreateFolderOpen || isCreateEventOpen,
+  };
 
   const handleOpenCreateTaskFromHeader = useCallback(() => {
     setCreateTaskDefaultFolderId(null);
@@ -296,11 +331,18 @@ export function DashboardPage({
   );
 
   const restoreEventTriggerFocus = useCallback(() => {
-    if (eventOpenedFromFolderRef.current && activeFolderId !== null) {
-      eventOpenedFromFolderRef.current = false;
+    const wasFromFolder = eventOpenedFromFolderRef.current;
+    eventOpenedFromFolderRef.current = false;
+    if (
+      overlayOpenStateRef.current.hasTask ||
+      overlayOpenStateRef.current.hasEvent ||
+      overlayOpenStateRef.current.hasModal
+    ) {
       return;
     }
-    eventOpenedFromFolderRef.current = false;
+    if (wasFromFolder && overlayOpenStateRef.current.hasFolder) {
+      return;
+    }
     window.requestAnimationFrame(() => {
       if (eventTriggerRef.current && eventTriggerRef.current.isConnected) {
         eventTriggerRef.current.focus();
@@ -308,10 +350,14 @@ export function DashboardPage({
         createButtonRef.current?.focus();
       }
     });
-  }, [activeFolderId]);
+  }, []);
 
   const handleCloseEventDetail = useCallback(() => {
     setSelectedEventId(null);
+  }, []);
+
+  const handleEventDrawerExited = useCallback(() => {
+    lastEventRef.current = null;
     restoreEventTriggerFocus();
   }, [restoreEventTriggerFocus]);
 
@@ -338,6 +384,18 @@ export function DashboardPage({
 
   const handleCloseFolderDetail = useCallback(() => {
     setActiveFolderId(null);
+  }, []);
+
+  const handleFolderDrawerExited = useCallback(() => {
+    lastFolderProgressRef.current = null;
+    lastParentFolderRef.current = null;
+    if (
+      overlayOpenStateRef.current.hasTask ||
+      overlayOpenStateRef.current.hasEvent ||
+      overlayOpenStateRef.current.hasModal
+    ) {
+      return;
+    }
     window.requestAnimationFrame(() => {
       if (folderTriggerRef.current && folderTriggerRef.current.isConnected) {
         folderTriggerRef.current.focus();
@@ -402,11 +460,18 @@ export function DashboardPage({
   );
 
   const restoreDetailTriggerFocus = useCallback(() => {
-    if (taskOpenedFromFolderRef.current && activeFolderId !== null) {
-      taskOpenedFromFolderRef.current = false;
+    const wasFromFolder = taskOpenedFromFolderRef.current;
+    taskOpenedFromFolderRef.current = false;
+    if (
+      overlayOpenStateRef.current.hasTask ||
+      overlayOpenStateRef.current.hasEvent ||
+      overlayOpenStateRef.current.hasModal
+    ) {
       return;
     }
-    taskOpenedFromFolderRef.current = false;
+    if (wasFromFolder && overlayOpenStateRef.current.hasFolder) {
+      return;
+    }
     window.requestAnimationFrame(() => {
       if (detailTriggerRef.current && detailTriggerRef.current.isConnected) {
         detailTriggerRef.current.focus();
@@ -414,12 +479,47 @@ export function DashboardPage({
         createButtonRef.current?.focus();
       }
     });
-  }, [activeFolderId]);
+  }, []);
 
   const handleCloseTaskDetail = useCallback(() => {
     setSelectedTaskId(null);
+  }, []);
+
+  const handleTaskDrawerExited = useCallback(() => {
+    lastTaskRef.current = null;
     restoreDetailTriggerFocus();
   }, [restoreDetailTriggerFocus]);
+
+  const folderDrawerPresence = useAnimatedPresence({
+    isOpen: loadStatus === 'ready' && activeFolderProgress !== null,
+    enterDurationMs: 250,
+    exitDurationMs: 200,
+    onExited: handleFolderDrawerExited,
+  });
+
+  const taskDrawerPresence = useAnimatedPresence({
+    isOpen: loadStatus === 'ready' && selectedTask !== null,
+    enterDurationMs: 250,
+    exitDurationMs: 200,
+    onExited: handleTaskDrawerExited,
+  });
+
+  const eventDrawerPresence = useAnimatedPresence({
+    isOpen:
+      loadStatus === 'ready' && selectedEvent !== null && selectedTask === null,
+    enterDurationMs: 250,
+    exitDurationMs: 200,
+    onExited: handleEventDrawerExited,
+  });
+
+  const renderedFolderProgress =
+    activeFolderProgress ?? lastFolderProgressRef.current;
+  const renderedParentFolder =
+    activeFolderProgress !== null
+      ? activeParentFolder
+      : lastParentFolderRef.current;
+  const renderedTask = selectedTask ?? lastTaskRef.current;
+  const renderedEvent = selectedEvent ?? lastEventRef.current;
 
   const handleSaveTaskDetail = useCallback(
     async (
@@ -689,64 +789,69 @@ export function DashboardPage({
         )}
       </div>
 
-      {loadStatus === 'ready' &&
-        activeFolderProgress !== null &&
-        selectedTask === null &&
-        selectedEvent === null && (
-          <FolderDetailDrawer
-            key={activeFolderProgress.folder.id}
-            folderProgress={activeFolderProgress}
-            parentFolder={activeParentFolder}
-            allTasks={allTasks}
-            allEvents={allEvents}
-            folderLabelMap={folderLabelMap}
-            today={today}
-            expandedChildIds={
-              expandedChildIdsByParent[activeFolderProgress.folder.id] ?? []
-            }
-            togglingTaskIds={togglingTaskIds}
-            isSuspended={
-              isCreateTaskOpen || isCreateFolderOpen || isCreateEventOpen
-            }
-            onToggleExpandChild={handleToggleExpandChild}
-            onNavigateToFolder={handleNavigateToFolder}
-            onOpenCreateTaskInFolder={handleOpenCreateTaskInFolder}
-            onOpenCreateEventInFolder={handleOpenCreateEventInFolder}
-            onOpenCreateChildFolder={handleOpenCreateChildFolder}
-            onToggleTaskComplete={toggleTaskCompletion}
-            onSelectTask={handleOpenTaskDetailFromFolder}
-            onSelectEvent={handleOpenEventDetailFromFolder}
-            onSaveFolder={handleSaveFolderDetail}
-            onClose={handleCloseFolderDetail}
-          />
-        )}
+      {folderDrawerPresence.isMounted && renderedFolderProgress !== null && (
+        <FolderDetailDrawer
+          key={renderedFolderProgress.folder.id}
+          folderProgress={renderedFolderProgress}
+          parentFolder={renderedParentFolder}
+          allTasks={allTasks}
+          allEvents={allEvents}
+          folderLabelMap={folderLabelMap}
+          today={today}
+          expandedChildIds={
+            expandedChildIdsByParent[renderedFolderProgress.folder.id] ?? []
+          }
+          togglingTaskIds={togglingTaskIds}
+          isSuspended={
+            isCreateTaskOpen ||
+            isCreateFolderOpen ||
+            isCreateEventOpen ||
+            taskDrawerPresence.isMounted ||
+            eventDrawerPresence.isMounted
+          }
+          presenceState={folderDrawerPresence.state}
+          onPanelAnimationEnd={folderDrawerPresence.handleAnimationEnd}
+          onToggleExpandChild={handleToggleExpandChild}
+          onNavigateToFolder={handleNavigateToFolder}
+          onOpenCreateTaskInFolder={handleOpenCreateTaskInFolder}
+          onOpenCreateEventInFolder={handleOpenCreateEventInFolder}
+          onOpenCreateChildFolder={handleOpenCreateChildFolder}
+          onToggleTaskComplete={toggleTaskCompletion}
+          onSelectTask={handleOpenTaskDetailFromFolder}
+          onSelectEvent={handleOpenEventDetailFromFolder}
+          onSaveFolder={handleSaveFolderDetail}
+          onClose={handleCloseFolderDetail}
+        />
+      )}
 
-      {loadStatus === 'ready' && selectedTask !== null && (
+      {taskDrawerPresence.isMounted && renderedTask !== null && (
         <TaskDetailDrawer
-          key={selectedTask.id}
-          task={selectedTask}
+          key={renderedTask.id}
+          task={renderedTask}
           today={today}
           folderOptions={folderOptions}
           folderLabelMap={folderLabelMap}
           validFolderIds={validFolderIds}
+          presenceState={taskDrawerPresence.state}
+          onPanelAnimationEnd={taskDrawerPresence.handleAnimationEnd}
           onClose={handleCloseTaskDetail}
           onSave={handleSaveTaskDetail}
         />
       )}
 
-      {loadStatus === 'ready' &&
-        selectedEvent !== null &&
-        selectedTask === null && (
-          <EventDetailDrawer
-            key={selectedEvent.id}
-            eventItem={selectedEvent}
-            folderOptions={folderOptions}
-            folderLabelMap={folderLabelMap}
-            validFolderIds={validFolderIds}
-            onClose={handleCloseEventDetail}
-            onSave={handleSaveEventDetail}
-          />
-        )}
+      {eventDrawerPresence.isMounted && renderedEvent !== null && (
+        <EventDetailDrawer
+          key={renderedEvent.id}
+          eventItem={renderedEvent}
+          folderOptions={folderOptions}
+          folderLabelMap={folderLabelMap}
+          validFolderIds={validFolderIds}
+          presenceState={eventDrawerPresence.state}
+          onPanelAnimationEnd={eventDrawerPresence.handleAnimationEnd}
+          onClose={handleCloseEventDetail}
+          onSave={handleSaveEventDetail}
+        />
+      )}
 
       {loadStatus === 'ready' && isCreateTaskOpen && (
         <QuickTaskModal

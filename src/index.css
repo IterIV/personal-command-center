@@ -4,6 +4,21 @@
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+:root {
+  /* Native Motion Foundation tokens (Baseline) */
+  --pcc-motion-drawer-enter: 250ms;
+  --pcc-motion-drawer-exit: 200ms;
+  --pcc-motion-backdrop: 200ms;
+  --pcc-motion-dialog-enter: 180ms;
+  --pcc-motion-dialog-exit: 150ms;
+  --pcc-motion-status: 180ms;
+  --pcc-motion-progress: 350ms;
+  --pcc-motion-press: 120ms;
+  --pcc-motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --pcc-motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --pcc-motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
 @layer base {
   html,
   body {
@@ -29,5 +44,160 @@
       padding-left: max(1.25rem, env(safe-area-inset-left));
       padding-right: max(1.25rem, env(safe-area-inset-right));
     }
+  }
+}
+
+@keyframes pcc-drawer-slide-in {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pcc-drawer-slide-out {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes pcc-backdrop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pcc-backdrop-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes pcc-dialog-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pcc-dialog-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@layer utilities {
+  .pcc-drawer-enter {
+    animation: pcc-drawer-slide-in var(--pcc-motion-drawer-enter) var(--pcc-motion-ease-out) both;
+    will-change: transform;
+  }
+
+  .pcc-drawer-exit {
+    animation: pcc-drawer-slide-out var(--pcc-motion-drawer-exit) var(--pcc-motion-ease-in) both;
+    will-change: transform;
+  }
+
+  .pcc-backdrop-enter {
+    animation: pcc-backdrop-fade-in var(--pcc-motion-backdrop) var(--pcc-motion-ease-out) both;
+  }
+
+  .pcc-backdrop-exit {
+    animation: pcc-backdrop-fade-out var(--pcc-motion-backdrop) var(--pcc-motion-ease-in) both;
+  }
+
+  .pcc-dialog-enter {
+    animation: pcc-dialog-enter var(--pcc-motion-dialog-enter) var(--pcc-motion-ease-out) both;
+    will-change: transform, opacity;
+  }
+
+  .pcc-dialog-exit {
+    animation: pcc-dialog-exit var(--pcc-motion-dialog-exit) var(--pcc-motion-ease-in) both;
+    will-change: transform, opacity;
+  }
+
+  .pcc-press {
+    transition-property: transform, background-color, border-color, color;
+    transition-duration: var(--pcc-motion-press), 150ms, 150ms, 150ms;
+    transition-timing-function: var(--pcc-motion-ease-standard);
+  }
+
+  .pcc-press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .pcc-status-btn {
+    transition-property: background-color, border-color, color, transform;
+    transition-duration: var(--pcc-motion-status), var(--pcc-motion-status), var(--pcc-motion-status), var(--pcc-motion-press);
+    transition-timing-function: var(--pcc-motion-ease-standard);
+  }
+
+  .pcc-status-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .pcc-status-badge {
+    transition-property: background-color, border-color, color;
+    transition-duration: var(--pcc-motion-status);
+    transition-timing-function: var(--pcc-motion-ease-standard);
+  }
+
+  .pcc-progress-bar {
+    transition-property: width, background-color;
+    transition-duration: var(--pcc-motion-progress), var(--pcc-motion-status);
+    transition-timing-function: var(--pcc-motion-ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --pcc-motion-drawer-enter: 0ms;
+    --pcc-motion-drawer-exit: 0ms;
+    --pcc-motion-backdrop: 0ms;
+    --pcc-motion-dialog-enter: 0ms;
+    --pcc-motion-dialog-exit: 0ms;
+    --pcc-motion-status: 0ms;
+    --pcc-motion-progress: 0ms;
+    --pcc-motion-press: 0ms;
+  }
+
+  .pcc-drawer-enter,
+  .pcc-drawer-exit,
+  .pcc-backdrop-enter,
+  .pcc-backdrop-exit,
+  .pcc-dialog-enter,
+  .pcc-dialog-exit {
+    animation: none !important;
+    will-change: auto;
+  }
+
+  .pcc-press,
+  .pcc-status-btn,
+  .pcc-status-badge,
+  .pcc-progress-bar {
+    transition-duration: 0.01ms !important;
+  }
+
+  .pcc-press:active:not(:disabled),
+  .pcc-status-btn:active:not(:disabled) {
+    transform: none !important;
   }
 }

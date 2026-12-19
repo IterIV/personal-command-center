@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { AnimationEvent, FormEvent } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -31,6 +31,10 @@ import {
   formatShortDayMonth,
   isValidIsoDateString,
 } from '../utils/dateUtils';
+import {
+  useAnimatedPresence,
+  type PresenceState,
+} from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
   getDueDateModeFromValue,
@@ -50,6 +54,8 @@ interface FolderDetailDrawerProps {
   expandedChildIds: string[];
   togglingTaskIds?: ReadonlySet<string>;
   isSuspended: boolean;
+  presenceState?: PresenceState;
+  onPanelAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
   onToggleExpandChild: (childFolderId: string) => void;
   onNavigateToFolder: (folderId: string) => void;
   onOpenCreateTaskInFolder: (folderId: string) => void;
@@ -83,6 +89,8 @@ export function FolderDetailDrawer({
   expandedChildIds,
   togglingTaskIds,
   isSuspended,
+  presenceState = 'OPEN',
+  onPanelAnimationEnd,
   onToggleExpandChild,
   onNavigateToFolder,
   onOpenCreateTaskInFolder,
@@ -95,6 +103,7 @@ export function FolderDetailDrawer({
   onClose,
 }: FolderDetailDrawerProps) {
   useBodyScrollLock(true);
+  const isExiting = presenceState === 'EXITING';
   const { folder, completedCount, totalCount, overdueCount, percentage, children } =
     folderProgress;
   const isRootFolder = folder.parentId === null;
@@ -117,7 +126,31 @@ export function FolderDetailDrawer({
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const lastPendingActionRef = useRef<PendingDiscardAction | null>(null);
+  const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  if (pendingAction !== null) {
+    lastPendingActionRef.current = pendingAction;
+  }
+
+  const handleConfirmDialogExited = useCallback(() => {
+    lastPendingActionRef.current = null;
+    if (confirmExitReasonRef.current === 'continue' && !isExiting && !isSuspended) {
+      window.requestAnimationFrame(() => {
+        nameInputRef.current?.focus();
+      });
+    }
+  }, [isExiting, isSuspended]);
+
+  const confirmPresence = useAnimatedPresence({
+    isOpen: pendingAction !== null && !isExiting,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    onExited: handleConfirmDialogExited,
+  });
+
+  const activePendingAction = pendingAction ?? lastPendingActionRef.current;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -213,6 +246,7 @@ export function FolderDetailDrawer({
 
   const executeDiscardAction = useCallback(
     (action: PendingDiscardAction) => {
+      confirmExitReasonRef.current = 'discard';
       setPendingAction(null);
       if (action.type === 'close') {
         onClose();
@@ -232,16 +266,17 @@ export function FolderDetailDrawer({
 
   const requestAction = useCallback(
     (action: PendingDiscardAction) => {
-      if (isSubmittingRef.current) {
+      if (isSubmittingRef.current || isExiting) {
         return;
       }
       if (isDirty) {
+        confirmExitReasonRef.current = 'continue';
         setPendingAction(action);
         return;
       }
       executeDiscardAction(action);
     },
-    [isDirty, executeDiscardAction],
+    [isDirty, isExiting, executeDiscardAction],
   );
 
   useEffect(() => {
@@ -276,16 +311,17 @@ export function FolderDetailDrawer({
     }
 
     const getTrapContainer = (): HTMLElement | null =>
-      pendingAction !== null ? confirmDialogRef.current : drawerRef.current;
+      confirmPresence.isMounted ? confirmDialogRef.current : drawerRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (isSubmittingRef.current || isExiting) {
+          return;
+        }
         if (pendingAction !== null) {
+          confirmExitReasonRef.current = 'continue';
           setPendingAction(null);
-          window.requestAnimationFrame(() => {
-            nameInputRef.current?.focus();
-          });
         } else {
           requestAction({ type: 'close' });
         }
@@ -342,7 +378,7 @@ export function FolderDetailDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [isSuspended, pendingAction, requestAction]);
+  }, [isSuspended, pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
 
   const handleEditSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -388,13 +424,28 @@ export function FolderDetailDrawer({
     }
   };
 
+  const backdropMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-backdrop-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-backdrop-exit pointer-events-none'
+        : '';
+
+  const panelMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-drawer-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-drawer-exit'
+        : '';
+
   return (
     <div
-      className="fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none"
+      className={`fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
         if (
           !isSuspended &&
-          pendingAction === null &&
+          !confirmPresence.isMounted &&
+          !isExiting &&
           event.target === event.currentTarget
         ) {
           requestAction({ type: 'close' });
@@ -406,7 +457,8 @@ export function FolderDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="folder-detail-drawer-title"
-        className="relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto"
+        onAnimationEnd={onPanelAnimationEnd}
+        className={`relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
       >
         <div className="px-4 sm:px-5 py-3 border-b border-slate-100 shrink-0">
           {parentFolder !== null && (
@@ -442,9 +494,9 @@ export function FolderDetailDrawer({
               ref={closeButtonRef}
               type="button"
               onClick={() => requestAction({ type: 'close' })}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isExiting}
               aria-label="Đóng chi tiết hồ sơ"
-              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -638,7 +690,7 @@ export function FolderDetailDrawer({
                     className="h-2 w-full rounded-full bg-slate-200/80 overflow-hidden"
                   >
                     <div
-                      className={`h-full rounded-full transition-all duration-200 ${
+                      className={`h-full rounded-full pcc-progress-bar ${
                         isComplete ? 'bg-emerald-600' : 'bg-[#2563EB]'
                       }`}
                       style={{ width: `${percentage}%` }}
@@ -675,8 +727,9 @@ export function FolderDetailDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={isExiting}
                     onClick={() => onOpenCreateTaskInFolder(folder.id)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                   >
                     <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
                     <span>Công việc</span>
@@ -684,8 +737,9 @@ export function FolderDetailDrawer({
 
                   <button
                     type="button"
+                    disabled={isExiting}
                     onClick={() => onOpenCreateEventInFolder(folder.id)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                   >
                     <CalendarClock className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
                     <span>Sự kiện</span>
@@ -694,8 +748,9 @@ export function FolderDetailDrawer({
                   {isRootFolder && (
                     <button
                       type="button"
+                      disabled={isExiting}
                       onClick={() => onOpenCreateChildFolder(folder.id)}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                     >
                       <FolderPlus className="w-4 h-4 text-slate-500" aria-hidden="true" />
                       <span>Hồ sơ con</span>
@@ -704,8 +759,9 @@ export function FolderDetailDrawer({
 
                   <button
                     type="button"
+                    disabled={isExiting}
                     onClick={startEditing}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                   >
                     <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                     <span>Chỉnh sửa</span>
@@ -793,7 +849,7 @@ export function FolderDetailDrawer({
 
                             <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all duration-200 ${
+                                className={`h-full rounded-full pcc-progress-bar ${
                                   childComplete ? 'bg-emerald-600' : 'bg-[#2563EB]'
                                 }`}
                                 style={{ width: `${childNode.percentage}%` }}
@@ -976,7 +1032,7 @@ export function FolderDetailDrawer({
               type="button"
               onClick={() => requestAction({ type: 'cancel_edit' })}
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
@@ -984,21 +1040,36 @@ export function FolderDetailDrawer({
               type="submit"
               form="folder-edit-form"
               disabled={!isDirty || !isFormValid || isSubmitting}
-              className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
             </button>
           </div>
         )}
 
-        {pendingAction !== null && (
-          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+        {confirmPresence.isMounted && activePendingAction !== null && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              confirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : confirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
             <div
               ref={confirmDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="folder-unsaved-confirm-title"
-              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+              onAnimationEnd={confirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                confirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : confirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
             >
               <h3
                 id="folder-unsaved-confirm-title"
@@ -1013,20 +1084,20 @@ export function FolderDetailDrawer({
                 <button
                   ref={continueEditButtonRef}
                   type="button"
+                  disabled={confirmPresence.state === 'EXITING'}
                   onClick={() => {
+                    confirmExitReasonRef.current = 'continue';
                     setPendingAction(null);
-                    window.requestAnimationFrame(() => {
-                      nameInputRef.current?.focus();
-                    });
                   }}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                 >
                   Tiếp tục chỉnh sửa
                 </button>
                 <button
                   type="button"
-                  onClick={() => executeDiscardAction(pendingAction)}
-                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  disabled={confirmPresence.state === 'EXITING'}
+                  onClick={() => executeDiscardAction(activePendingAction)}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
                 >
                   Bỏ thay đổi
                 </button>

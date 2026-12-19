@@ -75,7 +75,7 @@ export function FolderProgressItem({
         className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden"
       >
         <div
-          className={`h-full rounded-full transition-all duration-200 ${
+          className={`h-full rounded-full pcc-progress-bar ${
             isComplete ? 'bg-emerald-600' : 'bg-[#2563EB]'
           }`}
           style={{ width: `${percentage}%` }}

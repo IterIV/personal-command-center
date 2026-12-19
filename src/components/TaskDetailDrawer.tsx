@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { AnimationEvent, FormEvent } from 'react';
 import { Calendar, FolderClosed, Pencil, X } from 'lucide-react';
 import { PRIORITY_LABEL, STATUS_LABEL } from '../selectors/dashboardSelectors';
 import type {
@@ -16,6 +16,10 @@ import {
   formatShortDayMonth,
   isValidIsoDateString,
 } from '../utils/dateUtils';
+import {
+  useAnimatedPresence,
+  type PresenceState,
+} from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
   getDueDateModeFromValue,
@@ -32,6 +36,8 @@ interface TaskDetailDrawerProps {
   folderOptions: FolderSelectOption[];
   folderLabelMap: Record<string, string>;
   validFolderIds: Set<string>;
+  presenceState?: PresenceState;
+  onPanelAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
   onClose: () => void;
   onSave: (taskId: string, input: UpdateTaskInput) => Promise<MutationResult>;
 }
@@ -68,10 +74,13 @@ export function TaskDetailDrawer({
   folderOptions,
   folderLabelMap,
   validFolderIds,
+  presenceState = 'OPEN',
+  onPanelAnimationEnd,
   onClose,
   onSave,
 }: TaskDetailDrawerProps) {
   useBodyScrollLock(true);
+  const isExiting = presenceState === 'EXITING';
 
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
@@ -93,11 +102,35 @@ export function TaskDetailDrawer({
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const lastPendingActionRef = useRef<PendingDiscardAction | null>(null);
+  const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  if (pendingAction !== null) {
+    lastPendingActionRef.current = pendingAction;
+  }
+
+  const handleConfirmDialogExited = useCallback(() => {
+    lastPendingActionRef.current = null;
+    if (confirmExitReasonRef.current === 'continue' && !isExiting) {
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+      });
+    }
+  }, [isExiting]);
+
+  const confirmPresence = useAnimatedPresence({
+    isOpen: pendingAction !== null && !isExiting,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    onExited: handleConfirmDialogExited,
+  });
+
+  const activePendingAction = pendingAction ?? lastPendingActionRef.current;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -209,6 +242,7 @@ export function TaskDetailDrawer({
 
   const executeDiscardAction = useCallback(
     (action: PendingDiscardAction) => {
+      confirmExitReasonRef.current = 'discard';
       setPendingAction(null);
       if (action.type === 'close') {
         onClose();
@@ -225,16 +259,17 @@ export function TaskDetailDrawer({
 
   const requestAction = useCallback(
     (action: PendingDiscardAction) => {
-      if (isSubmittingRef.current) {
+      if (isSubmittingRef.current || isExiting) {
         return;
       }
       if (isDirty) {
+        confirmExitReasonRef.current = 'continue';
         setPendingAction(action);
         return;
       }
       executeDiscardAction(action);
     },
-    [isDirty, executeDiscardAction],
+    [isDirty, isExiting, executeDiscardAction],
   );
 
   useEffect(() => {
@@ -260,19 +295,17 @@ export function TaskDetailDrawer({
 
   useEffect(() => {
     const getActiveTrapContainer = (): HTMLElement | null =>
-      pendingAction !== null ? confirmDialogRef.current : drawerRef.current;
+      confirmPresence.isMounted ? confirmDialogRef.current : drawerRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (isSubmittingRef.current) {
+        if (isSubmittingRef.current || isExiting) {
           return;
         }
         if (pendingAction !== null) {
+          confirmExitReasonRef.current = 'continue';
           setPendingAction(null);
-          window.requestAnimationFrame(() => {
-            titleInputRef.current?.focus();
-          });
         } else {
           requestAction({ type: 'close' });
         }
@@ -334,7 +367,7 @@ export function TaskDetailDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [pendingAction, requestAction]);
+  }, [pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
 
   const handleQuickStatusChange = async (nextStatus: TaskStatus) => {
     if (isSubmittingRef.current || nextStatus === task.status) {
@@ -413,11 +446,29 @@ export function TaskDetailDrawer({
     }
   };
 
+  const backdropMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-backdrop-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-backdrop-exit pointer-events-none'
+        : '';
+
+  const panelMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-drawer-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-drawer-exit'
+        : '';
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none"
+      className={`fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && pendingAction === null) {
+        if (
+          event.target === event.currentTarget &&
+          !confirmPresence.isMounted &&
+          !isExiting
+        ) {
           requestAction({ type: 'close' });
         }
       }}
@@ -427,7 +478,8 @@ export function TaskDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-detail-drawer-title"
-        className="relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto"
+        onAnimationEnd={onPanelAnimationEnd}
+        className={`relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
       >
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -446,9 +498,9 @@ export function TaskDetailDrawer({
             ref={closeButtonRef}
             type="button"
             onClick={() => requestAction({ type: 'close' })}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isExiting}
             aria-label="Đóng chi tiết công việc"
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -532,7 +584,7 @@ export function TaskDetailDrawer({
                         aria-checked={isSelected}
                         disabled={isSubmitting}
                         onClick={() => setStatus(item)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                           isSelected
                             ? STATUS_ACTIVE_STYLE[item]
                             : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
@@ -615,14 +667,14 @@ export function TaskDetailDrawer({
                 type="button"
                 onClick={() => requestAction({ type: 'cancel_edit' })}
                 disabled={isSubmitting}
-                className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={!isDirty || !isFormValid || isSubmitting}
-                className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
@@ -643,12 +695,12 @@ export function TaskDetailDrawer({
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold ${STATUS_BADGE_STYLE[task.status]}`}
+                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold pcc-status-badge ${STATUS_BADGE_STYLE[task.status]}`}
                   >
                     {STATUS_LABEL[task.status]}
                   </span>
                   <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold ${PRIORITY_BADGE_STYLE[task.priority]}`}
+                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold pcc-status-badge ${PRIORITY_BADGE_STYLE[task.priority]}`}
                   >
                     Ưu tiên: {PRIORITY_LABEL[task.priority]}
                   </span>
@@ -688,9 +740,9 @@ export function TaskDetailDrawer({
                         key={item}
                         type="button"
                         aria-pressed={isSelected}
-                        disabled={isSubmitting}
+                        disabled={isSubmitting || isExiting}
                         onClick={() => void handleQuickStatusChange(item)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                           isSelected
                             ? STATUS_ACTIVE_STYLE[item]
                             : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
@@ -772,8 +824,8 @@ export function TaskDetailDrawer({
               <button
                 type="button"
                 onClick={startEditing}
-                disabled={isSubmitting}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-700 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                disabled={isSubmitting || isExiting}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                 <span>Chỉnh sửa</span>
@@ -782,14 +834,29 @@ export function TaskDetailDrawer({
           </div>
         )}
 
-        {pendingAction !== null && (
-          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+        {confirmPresence.isMounted && activePendingAction !== null && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              confirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : confirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
             <div
               ref={confirmDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="unsaved-confirm-title"
-              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+              onAnimationEnd={confirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                confirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : confirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
             >
               <h3
                 id="unsaved-confirm-title"
@@ -804,20 +871,20 @@ export function TaskDetailDrawer({
                 <button
                   ref={continueEditButtonRef}
                   type="button"
+                  disabled={confirmPresence.state === 'EXITING'}
                   onClick={() => {
+                    confirmExitReasonRef.current = 'continue';
                     setPendingAction(null);
-                    window.requestAnimationFrame(() => {
-                      titleInputRef.current?.focus();
-                    });
                   }}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                 >
                   Tiếp tục chỉnh sửa
                 </button>
                 <button
                   type="button"
-                  onClick={() => executeDiscardAction(pendingAction)}
-                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  disabled={confirmPresence.state === 'EXITING'}
+                  onClick={() => executeDiscardAction(activePendingAction)}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
                 >
                   Bỏ thay đổi
                 </button>

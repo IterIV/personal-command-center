@@ -10,6 +10,7 @@ import type {
   TaskPriority,
 } from '../types/dashboard';
 import { isValidIsoDateString } from '../utils/dateUtils';
+import { useAnimatedPresence } from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
   resolveDueDateFromDraft,
@@ -63,11 +64,27 @@ export function QuickTaskModal({
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const clientRequestIdRef = useRef<string>(generateClientRequestId());
   const modalRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleConfirmDialogExited = useCallback(() => {
+    if (confirmExitReasonRef.current === 'continue') {
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+      });
+    }
+  }, []);
+
+  const confirmPresence = useAnimatedPresence({
+    isOpen: showUnsavedConfirm,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    onExited: handleConfirmDialogExited,
+  });
 
   const isDirty = useMemo(() => {
     if (title.trim().length > 0) {
@@ -93,6 +110,7 @@ export function QuickTaskModal({
       return;
     }
     if (isDirty) {
+      confirmExitReasonRef.current = 'continue';
       setShowUnsavedConfirm(true);
       return;
     }
@@ -129,7 +147,7 @@ export function QuickTaskModal({
 
   useEffect(() => {
     const getTrapContainer = (): HTMLElement | null =>
-      showUnsavedConfirm ? confirmDialogRef.current : modalRef.current;
+      confirmPresence.isMounted ? confirmDialogRef.current : modalRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -138,10 +156,8 @@ export function QuickTaskModal({
           return;
         }
         if (showUnsavedConfirm) {
+          confirmExitReasonRef.current = 'continue';
           setShowUnsavedConfirm(false);
-          window.requestAnimationFrame(() => {
-            titleInputRef.current?.focus();
-          });
         } else {
           requestClose();
         }
@@ -199,7 +215,7 @@ export function QuickTaskModal({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [showUnsavedConfirm, requestClose]);
+  }, [showUnsavedConfirm, confirmPresence.isMounted, requestClose]);
 
   const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -412,28 +428,43 @@ export function QuickTaskModal({
               type="button"
               onClick={requestClose}
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="min-h-[44px] min-w-[132px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              className="min-h-[44px] min-w-[132px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               {isSubmitting ? 'Đang lưu...' : 'Tạo công việc'}
             </button>
           </div>
         </form>
 
-        {showUnsavedConfirm && (
-          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+        {confirmPresence.isMounted && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              confirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : confirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
             <div
               ref={confirmDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="quick-task-unsaved-title"
-              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+              onAnimationEnd={confirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                confirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : confirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
             >
               <h3
                 id="quick-task-unsaved-title"
@@ -448,20 +479,23 @@ export function QuickTaskModal({
                 <button
                   ref={continueEditButtonRef}
                   type="button"
+                  disabled={confirmPresence.state === 'EXITING'}
                   onClick={() => {
+                    confirmExitReasonRef.current = 'continue';
                     setShowUnsavedConfirm(false);
-                    window.requestAnimationFrame(() => {
-                      titleInputRef.current?.focus();
-                    });
                   }}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                 >
                   Tiếp tục nhập
                 </button>
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  disabled={confirmPresence.state === 'EXITING'}
+                  onClick={() => {
+                    confirmExitReasonRef.current = 'discard';
+                    onClose();
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
                 >
                   Đóng và bỏ dữ liệu
                 </button>

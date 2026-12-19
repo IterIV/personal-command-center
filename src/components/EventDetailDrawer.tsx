@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
-import { Calendar, Clock, FolderClosed, Lock, MapPin, Pencil, X } from 'lucide-react';
+import type { AnimationEvent, FormEvent } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  FolderClosed,
+  Lock,
+  MapPin,
+  Pencil,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { EVENT_STATUS_LABEL } from '../selectors/dashboardSelectors';
 import type {
   CalendarEvent,
@@ -16,6 +26,10 @@ import {
   isValidIsoDateString,
   isValidTime24h,
 } from '../utils/dateUtils';
+import {
+  useAnimatedPresence,
+  type PresenceState,
+} from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { TaskFolderField } from './TaskFormFields';
 
@@ -24,18 +38,13 @@ interface EventDetailDrawerProps {
   folderOptions: FolderSelectOption[];
   folderLabelMap: Record<string, string>;
   validFolderIds: Set<string>;
+  presenceState?: PresenceState;
+  onPanelAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
   onClose: () => void;
   onSave: (eventId: string, input: UpdateEventInput) => Promise<MutationResult>;
 }
 
 type PendingDiscardAction = { type: 'close' } | { type: 'cancel_edit' };
-
-const EVENT_STATUS_OPTIONS: EventStatus[] = ['scheduled', 'completed'];
-
-const EVENT_STATUS_ACTIVE_STYLE: Record<EventStatus, string> = {
-  scheduled: 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold',
-  completed: 'border-emerald-600 bg-emerald-50/80 text-emerald-700 font-semibold',
-};
 
 const EVENT_STATUS_BADGE_STYLE: Record<EventStatus, string> = {
   scheduled: 'bg-blue-50 text-[#2563EB] border-blue-200',
@@ -50,10 +59,13 @@ export function EventDetailDrawer({
   folderOptions,
   folderLabelMap,
   validFolderIds,
+  presenceState = 'OPEN',
+  onPanelAnimationEnd,
   onClose,
   onSave,
 }: EventDetailDrawerProps) {
   useBodyScrollLock(true);
+  const isExiting = presenceState === 'EXITING';
 
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState(eventItem.title);
@@ -77,11 +89,35 @@ export function EventDetailDrawer({
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const lastPendingActionRef = useRef<PendingDiscardAction | null>(null);
+  const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  if (pendingAction !== null) {
+    lastPendingActionRef.current = pendingAction;
+  }
+
+  const handleConfirmDialogExited = useCallback(() => {
+    lastPendingActionRef.current = null;
+    if (confirmExitReasonRef.current === 'continue' && !isExiting) {
+      window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+      });
+    }
+  }, [isExiting]);
+
+  const confirmPresence = useAnimatedPresence({
+    isOpen: pendingAction !== null && !isExiting,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    onExited: handleConfirmDialogExited,
+  });
+
+  const activePendingAction = pendingAction ?? lastPendingActionRef.current;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -242,6 +278,7 @@ export function EventDetailDrawer({
 
   const executeDiscardAction = useCallback(
     (action: PendingDiscardAction) => {
+      confirmExitReasonRef.current = 'discard';
       setPendingAction(null);
       if (action.type === 'close') {
         onClose();
@@ -258,16 +295,17 @@ export function EventDetailDrawer({
 
   const requestAction = useCallback(
     (action: PendingDiscardAction) => {
-      if (isSubmittingRef.current) {
+      if (isSubmittingRef.current || isExiting) {
         return;
       }
       if (isDirty) {
+        confirmExitReasonRef.current = 'continue';
         setPendingAction(action);
         return;
       }
       executeDiscardAction(action);
     },
-    [isDirty, executeDiscardAction],
+    [isDirty, isExiting, executeDiscardAction],
   );
 
   useEffect(() => {
@@ -293,19 +331,17 @@ export function EventDetailDrawer({
 
   useEffect(() => {
     const getActiveTrapContainer = (): HTMLElement | null =>
-      pendingAction !== null ? confirmDialogRef.current : drawerRef.current;
+      confirmPresence.isMounted ? confirmDialogRef.current : drawerRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (isSubmittingRef.current) {
+        if (isSubmittingRef.current || isExiting) {
           return;
         }
         if (pendingAction !== null) {
+          confirmExitReasonRef.current = 'continue';
           setPendingAction(null);
-          window.requestAnimationFrame(() => {
-            titleInputRef.current?.focus();
-          });
         } else {
           requestAction({ type: 'close' });
         }
@@ -367,7 +403,7 @@ export function EventDetailDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [pendingAction, requestAction]);
+  }, [pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
 
   const handleQuickStatusChange = async (nextStatus: EventStatus) => {
     if (isSubmittingRef.current || nextStatus === eventItem.status) {
@@ -456,13 +492,37 @@ export function EventDetailDrawer({
 
   const scheduleTimeDisplay = eventItem.isAllDay
     ? 'Cả ngày'
-    : `${eventItem.startTime ?? ''} – ${eventItem.endTime ?? ''}`;
+    : eventItem.startTime && eventItem.endTime
+      ? `${eventItem.startTime} – ${eventItem.endTime}`
+      : eventItem.startTime
+        ? `Từ ${eventItem.startTime}`
+        : eventItem.endTime
+          ? `Đến ${eventItem.endTime}`
+          : 'Chưa cập nhật';
+
+  const backdropMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-backdrop-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-backdrop-exit pointer-events-none'
+        : '';
+
+  const panelMotionClass =
+    presenceState === 'ENTERING'
+      ? 'pcc-drawer-enter'
+      : presenceState === 'EXITING'
+        ? 'pcc-drawer-exit'
+        : '';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none"
+      className={`fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && pendingAction === null) {
+        if (
+          event.target === event.currentTarget &&
+          !confirmPresence.isMounted &&
+          !isExiting
+        ) {
           requestAction({ type: 'close' });
         }
       }}
@@ -472,7 +532,8 @@ export function EventDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="event-detail-drawer-title"
-        className="relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto"
+        onAnimationEnd={onPanelAnimationEnd}
+        className={`relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
       >
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -491,9 +552,9 @@ export function EventDetailDrawer({
             ref={closeButtonRef}
             type="button"
             onClick={() => requestAction({ type: 'close' })}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isExiting}
             aria-label="Đóng chi tiết sự kiện"
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -775,14 +836,14 @@ export function EventDetailDrawer({
                 type="button"
                 onClick={() => requestAction({ type: 'cancel_edit' })}
                 disabled={isSubmitting}
-                className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={!isDirty || !isFormValid || isSubmitting}
-                className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
@@ -800,108 +861,70 @@ export function EventDetailDrawer({
                 </div>
               )}
 
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold ${EVENT_STATUS_BADGE_STYLE[eventItem.status]}`}
-                  >
-                    {EVENT_STATUS_LABEL[eventItem.status]}
-                  </span>
-                </div>
-
+              <div className="flex items-start justify-between gap-3">
                 <h3
-                  className={`text-[18px] font-bold leading-snug ${
+                  className={`flex-1 min-w-0 text-[18px] font-bold leading-snug break-words ${
                     isCompleted ? 'text-slate-600' : 'text-slate-900'
                   }`}
                 >
                   {eventItem.title}
                 </h3>
+                <span
+                  data-testid="detail-event-status-badge"
+                  className={`shrink-0 whitespace-nowrap inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold pcc-status-badge ${EVENT_STATUS_BADGE_STYLE[eventItem.status]}`}
+                >
+                  {EVENT_STATUS_LABEL[eventItem.status]}
+                </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/75 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold text-slate-700">
-                    Trạng thái sự kiện
-                  </span>
-                  {isSubmitting && (
-                    <span className="text-[12px] font-medium text-[#2563EB]">
-                      Đang cập nhật...
-                    </span>
-                  )}
+              <div
+                data-testid="detail-event-datetime-card"
+                className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/75 space-y-2.5"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Calendar
+                    className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11.5px] font-medium text-slate-500">
+                      Ngày diễn ra
+                    </p>
+                    <p className="text-[14px] font-semibold text-slate-900 tabular-nums">
+                      {formatVietnameseFullDate(eventItem.date)}
+                    </p>
+                  </div>
                 </div>
-                <div
-                  role="group"
-                  aria-label="Chuyển trạng thái sự kiện"
-                  className="grid grid-cols-2 gap-2"
-                >
-                  {EVENT_STATUS_OPTIONS.map((item) => {
-                    const isSelected = eventItem.status === item;
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-pressed={isSelected}
-                        disabled={isSubmitting}
-                        onClick={() => void handleQuickStatusChange(item)}
-                        className={`min-h-[44px] px-3 rounded-xl border text-[13px] whitespace-nowrap truncate transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
-                          isSelected
-                            ? EVENT_STATUS_ACTIVE_STYLE[item]
-                            : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
-                        }`}
-                      >
-                        {EVENT_STATUS_LABEL[item]}
-                      </button>
-                    );
-                  })}
+
+                <div className="pt-2.5 border-t border-slate-200/70 flex items-start gap-2.5">
+                  <Clock
+                    className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11.5px] font-medium text-slate-500">
+                      Thời gian
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[14px] font-semibold text-slate-900 tabular-nums">
+                        {scheduleTimeDisplay}
+                      </p>
+                      {isCompleted && (
+                        <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-slate-500">
+                          <Lock
+                            className="w-3 h-3 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <span>Đã khóa thời gian</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <p className="text-[11.5px] text-slate-500">
-                  {isCompleted
-                    ? 'Sự kiện đã kết thúc — thời gian đã được khóa nguyên trạng.'
-                    : 'Đang ở trạng thái Đã lên lịch — bạn có thể chỉnh sửa thời gian khi cần.'}
-                </p>
               </div>
 
               <div className="space-y-3 pt-1 border-t border-slate-100 text-[13.5px]">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
-                    <Calendar
-                      className="w-3.5 h-3.5 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <span>Ngày diễn ra</span>
-                  </span>
-                  <span className="font-medium text-slate-900 tabular-nums text-right">
-                    {formatVietnameseFullDate(eventItem.date)}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
-                    <Clock
-                      className="w-3.5 h-3.5 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <span>Thời gian</span>
-                  </span>
-                  <span className="font-medium text-slate-900 tabular-nums">
-                    {scheduleTimeDisplay}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
-                    <FolderClosed
-                      className="w-3.5 h-3.5 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <span>Hồ sơ liên quan</span>
-                  </span>
-                  <span className="font-medium text-slate-900 text-right truncate">
-                    {linkedFolderLabel}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-start justify-between gap-3">
                   <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
                     <MapPin
                       className="w-3.5 h-3.5 text-slate-400"
@@ -909,20 +932,23 @@ export function EventDetailDrawer({
                     />
                     <span>Địa điểm</span>
                   </span>
-                  <span className="font-medium text-slate-900 text-right truncate">
+                  <span className="font-medium text-slate-900 text-right break-words min-w-0">
                     {eventItem.location.length > 0
                       ? eventItem.location
                       : 'Chưa cập nhật'}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-500">Ngày tạo</span>
-                  <span
-                    data-testid="detail-event-created-at"
-                    className="font-medium text-slate-700 tabular-nums"
-                  >
-                    {formatCreatedAtVietnam(eventItem.createdAt)}
+                <div className="flex items-start justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
+                    <FolderClosed
+                      className="w-3.5 h-3.5 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <span>Hồ sơ liên quan</span>
+                  </span>
+                  <span className="font-medium text-slate-900 text-right break-words min-w-0">
+                    {linkedFolderLabel}
                   </span>
                 </div>
               </div>
@@ -932,7 +958,7 @@ export function EventDetailDrawer({
                   Ghi chú
                 </p>
                 {eventItem.notes.length > 0 ? (
-                  <p className="mt-1.5 text-[13.5px] text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  <p className="mt-1.5 text-[13.5px] text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
                     {eventItem.notes}
                   </p>
                 ) : (
@@ -941,30 +967,78 @@ export function EventDetailDrawer({
                   </p>
                 )}
               </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-[13px]">
+                <span className="text-slate-500 shrink-0">Ngày tạo</span>
+                <span
+                  data-testid="detail-event-created-at"
+                  className="font-medium text-slate-700 tabular-nums text-right"
+                >
+                  {formatCreatedAtVietnam(eventItem.createdAt)}
+                </span>
+              </div>
             </div>
 
-            <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 grid grid-cols-2 gap-2.5 shrink-0">
+              {isCompleted ? (
+                <button
+                  type="button"
+                  onClick={() => void handleQuickStatusChange('scheduled')}
+                  disabled={isSubmitting || isExiting}
+                  aria-label="Chuyển trạng thái về Đã lên lịch"
+                  className="w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-blue-200 bg-blue-50/90 hover:bg-blue-100/80 active:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-[#2563EB] whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{isSubmitting ? 'Đang cập nhật...' : 'Đã lên lịch'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleQuickStatusChange('completed')}
+                  disabled={isSubmitting || isExiting}
+                  className="w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-600"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{isSubmitting ? 'Đang cập nhật...' : 'Kết thúc'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={startEditing}
-                disabled={isSubmitting}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-700 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                disabled={isSubmitting || isExiting}
+                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
-                <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                <Pencil className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
                 <span>Chỉnh sửa</span>
               </button>
             </div>
           </div>
         )}
 
-        {pendingAction !== null && (
-          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+        {confirmPresence.isMounted && activePendingAction !== null && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              confirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : confirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
             <div
               ref={confirmDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="event-unsaved-confirm-title"
-              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+              onAnimationEnd={confirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                confirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : confirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
             >
               <h3
                 id="event-unsaved-confirm-title"
@@ -979,20 +1053,20 @@ export function EventDetailDrawer({
                 <button
                   ref={continueEditButtonRef}
                   type="button"
+                  disabled={confirmPresence.state === 'EXITING'}
                   onClick={() => {
+                    confirmExitReasonRef.current = 'continue';
                     setPendingAction(null);
-                    window.requestAnimationFrame(() => {
-                      titleInputRef.current?.focus();
-                    });
                   }}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                 >
                   Tiếp tục chỉnh sửa
                 </button>
                 <button
                   type="button"
-                  onClick={() => executeDiscardAction(pendingAction)}
-                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  disabled={confirmPresence.state === 'EXITING'}
+                  onClick={() => executeDiscardAction(activePendingAction)}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
                 >
                   Bỏ thay đổi
                 </button>
