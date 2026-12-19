@@ -1,8 +1,8 @@
 # Tài liệu Tiến độ Thống nhất — Personal Command Center
 
-- **Baseline nghiệp vụ hiện hành:** `v0.5.0` (F01–F05 bảo toàn nguyên trạng, Dashboard dùng mock data)
-- **Baseline hạ tầng & bảo mật hiện hành:** `F06.1` (`ACCEPTED & CLOSED WITH CONDITIONS`) + **`F06.2` (`ACCEPTED & CLOSED WITH CONDITIONS` — `D-F06.2-01–10`)**
-- **Trạng thái hiện tại:** Đã chốt nghiệm thu **`F06.3-B`** (`D-F06.3-02`), đóng **`TD-F06.1-01` (`CLOSED`)**, và hoàn tất triển khai + xác minh cục bộ **5/5 PASS** cho **`F06.3-C` (Frontend nối Business CRUD API thật)** (`0` dependency mới, `0` migration mới, `0` web storage, `0` mock data trong bundle, `BUNDLE_CLEAN_NO_SECRETS`). **DỪNG** chờ Owner duyệt đẩy nhánh Preview (`preview/f06-3-business-api`) để deploy **Vercel Preview** & nghiệm thu thực tế trên **iPad mini 7** (`F06.3-AC15`).
+- **Baseline nghiệp vụ hiện hành:** `v0.5.0` (F01–F05 bảo toàn nguyên trạng UI, đã nối dữ liệu thật Supabase qua Business API tại `F06.3`)
+- **Baseline hạ tầng, bảo mật & dữ liệu hiện hành:** `F06.1` (`ACCEPTED & CLOSED WITH CONDITIONS`) + `F06.2` (`ACCEPTED & CLOSED WITH CONDITIONS` — `D-F06.2-01–10`) + **`F06.3` (`ACCEPTED & CLOSED` — `D-F06.3-01–03`, `15/15 AC PASS`)**
+- **Trạng thái hiện tại:** Đã chính thức đóng chốt **`F06.3` (`ACCEPTED & CLOSED` — `15/15 AC PASS`)** và đóng **`TD-F06.1-01` (`CLOSED`)**. **TẠM DỪNG TRƯỚC PRODUCTION** (`0` Production deploy) theo quyết định **`D-F06.3-03`** để Owner tiếp tục test thực tế trên **Vercel Preview** (`preview/f06-3-business-api`) và đưa góp ý về **nghiệp vụ & UX/UI**.
 
 ---
 
@@ -23,7 +23,8 @@
 | **F06.2-CLOSE** | Acceptance & Closure (`F06.2`) | `ACCEPTED & CLOSED WITH CONDITIONS` | Phê duyệt `D-F06.2-09–10`: đóng chốt F06.2 có điều kiện (`TD-F06.2-01`, `TD-F06.2-02`, `TD-F06.1-02`) và đóng `TD-F06.1-03`; xem `docs/reports/F06.2_ACCEPTANCE_REPORT.md` |
 | **F06.3-A** | Business CRUD API & Data Integration Specification | `APPROVED (D-F06.3-01)` | Đã phê duyệt `REV01` tại `docs/specs/F06.3-A_BUSINESS_API_DATA_INTEGRATION_SPEC.md` (`0` migration mới, `0` dependency mới, không `DELETE`, idempotency `clientRequestId`, gắn gate `TD-F06.1-01`) |
 | **F06.3-B** | Backend Business CRUD API & Verification | `ACCEPTED (BACKEND SCOPE — D-F06.3-02)` | Đã triển khai `server/business/{types,validation,repository,routes}.ts`, gắn `server/app.ts`; xác minh 5/5 PASS (`lint`, `lint:server`, `auth:test`, `business:test`, `build`); `TD-F06.1-01` đã đóng; xem `docs/reports/F06.3-B_IMPLEMENTATION_REPORT.md` |
-| **F06.3-C** | Frontend Data Integration & Verification | `IMPLEMENTED & VERIFIED LOCALLY — READY FOR PREVIEW & IPAD (AC15)` | Tạo `src/services/dashboardApi.ts`, nối `AuthGate` (`onSessionExpired`), `useDashboardState.ts`, các modal/drawer & `DashboardPage.tsx` sang API thật; `5/5 PASS`, `BUNDLE_CLEAN_NO_SECRETS`, `0` web storage, `0` mock data trong bundle; xem `docs/reports/F06.3-C_IMPLEMENTATION_REPORT.md` |
+| **F06.3-C** | Frontend Data Integration, Vercel Preview & iPad Verification | `ACCEPTED` | Nối toàn bộ Frontend vào Business API thật (`5/5 PASS`, `BUNDLE_CLEAN_NO_SECRETS`, `0` web storage, `0` mock data); Vercel Preview `preview/f06-3-business-api` (`7239d16`, `0` Production deploy) đạt `10/10 LIVE PASS` + iPad mini 7 (`iPadOS 27.2.1`) đạt **6/6 kịch bản**; xem `docs/reports/F06.3-C_IMPLEMENTATION_REPORT.md` |
+| **F06.3-CLOSE** | Acceptance & Closure (`F06.3`) | **`ACCEPTED & CLOSED`** | Phê duyệt **`D-F06.3-03`**: đóng chốt `F06.3` (**15/15 AC PASS**), đóng `TD-F06.1-01` (`CLOSED`), tạm dừng trước Production để Owner test & góp ý nghiệp vụ/UX/UI; xem `docs/reports/F06.3_ACCEPTANCE_REPORT.md` |
 
 ---
 
@@ -35,6 +36,7 @@
 - **`D-F06.2-09` – `D-F06.2-10` (`F06.2-CLOSE`):** Nghiệm thu & đóng giai đoạn **F06.2** với trạng thái `ACCEPTED & CLOSED WITH CONDITIONS` (17/20 AC PASS, ghi nhận theo dõi `TD-F06.2-01` & `TD-F06.2-02`) và phê duyệt đóng `TD-F06.1-03` (`CLOSED`) sau khi nghiệm thu đạt trên iPad mini 7 (`iPadOS 27.2.1`).
 - **`D-F06.3-01` (`F06.3-A`):** Phê duyệt đặc tả `F06.3-A` (`REV01`), ủy quyền triển khai `F06.3-B` (Backend Business API + bộ test) trước, và chọn phương án tắt Data API trong Supabase Dashboard để đóng `TD-F06.1-01`.
 - **`D-F06.3-02` (`F06.3-B` → `F06.3-C`):** Owner xác nhận đã tắt Supabase Data API (đóng `TD-F06.1-01` → `CLOSED`), nghiệm thu `F06.3-B` (`ACCEPTED`, 5/5 PASS) và ủy quyền triển khai `F06.3-C` (Frontend nối dữ liệu thật).
+- **`D-F06.3-03` (`F06.3-CLOSE`):** Nghiệm thu & chính thức đóng giai đoạn **F06.3** với trạng thái **`ACCEPTED & CLOSED` (`15/15 AC PASS`)** sau khi vượt qua `10/10 LIVE HTTPS` trên Vercel Preview và `6/6` kịch bản trên iPad mini 7; tạm dừng trước Production để Owner trải nghiệm thực tế và góp ý cải tiến nghiệp vụ & UX/UI.
 
 ---
 
@@ -42,7 +44,7 @@
 
 | Mã TD | Nội dung | Thời hạn mục tiêu | Trạng thái |
 |---|---|---|---|
-| **TD-001** | Bundle Size Optimization (`dist/assets/index-Q129DLT5.js` `611.54 kB` / `164.70 kB` gzip sau F06.2-C) — giữ nguyên nội dung, trạng thái và thời hạn trong register đã duyệt | Theo register hiện hành (Production Readiness) | `ACCEPTED — DEFERRED` |
+| **TD-001** | Bundle Size Optimization (`dist/assets/index-B2X7ZQ23.js` `374.91 kB` / `100.10 kB` gzip sau F06.3-C) — giữ nguyên nội dung, trạng thái và thời hạn trong register đã duyệt | Theo register hiện hành (Production Readiness) | `ACCEPTED — DEFERRED` |
 | **TD-F06.1-01** | AC20 tầng HTTP Supabase Data API/PostgREST — Owner đã xác nhận tắt hoàn toàn **Data API** trong **Supabase Dashboard → Project Settings → Data API** theo phương án đã duyệt ở `D-F06.3-01` (PCC chỉ dùng kết nối PostgreSQL server-side qua `pcc_app_runtime`, SQL/RLS đạt trên toàn bộ 05 bảng) | Đã hoàn tất trước `F06.3-C` | **`CLOSED`** |
 | **TD-F06.1-02** | Rollback scripts F06.1 (`0002_down` → `0001_down`) và F06.2 (`0004_down` → `0003_down`) chưa kiểm chứng thực thi trên môi trường thử nghiệm độc lập (`F06.2-AC18`) | Trước khi phát hành production | `OPEN — TRACKED` |
 | **TD-F06.1-03** | Regression viewport dọc iPad mini 7 — đã hoàn tất bằng chứng cả Playwright dọc `744×1133` lẫn nghiệm thu thực tế trên **iPad mini 7 (`iPadOS 27.2.1`)** cho màn hình PIN tròn 24h và Dashboard F01–F05; đóng theo `D-F06.2-10` | Đã hoàn tất tại `F06.2-CLOSE` | **`CLOSED`** |
@@ -53,5 +55,5 @@
 
 ## 4. Điểm dừng hiện tại (Hard Stop)
 
-- Đã hoàn tất triển khai và xác minh cục bộ **5/5 PASS** + bundle sạch cho **`F06.3-C`** ([docs/reports/F06.3-C_IMPLEMENTATION_REPORT.md](docs/reports/F06.3-C_IMPLEMENTATION_REPORT.md), `0` dependency mới, `0` migration DB mới, `0` web storage, `0` mock data trong runtime bundle).
-- **Chưa** đẩy nhánh Preview (`preview/f06-3-business-api`), **chưa** deploy Vercel Preview, **chưa** deploy Production. Chờ Owner xác nhận đẩy nhánh & deploy **Vercel Preview** để nghiệm thu thực tế trên **iPad mini 7** (`F06.3-AC15`) trước khi đóng chốt **`F06.3-CLOSE`**.
+- Đã chính thức đóng chốt **`F06.3`** với trạng thái **`ACCEPTED & CLOSED`** (`D-F06.3-03`, **15/15 AC PASS** — xem [docs/reports/F06.3_ACCEPTANCE_REPORT.md](docs/reports/F06.3_ACCEPTANCE_REPORT.md)).
+- **TẠM DỪNG TRƯỚC PRODUCTION** (`0` Production deploy, chưa gộp về `main`): giữ nguyên môi trường **Vercel Preview** (`https://personal-command-center-git-preview-f06-a151d1-iterivs-projects.vercel.app`) để Owner tiếp tục test thực tế và đưa góp ý về **nghiệp vụ & UX/UI** trước khi sang giai đoạn tối ưu / Production Readiness.
