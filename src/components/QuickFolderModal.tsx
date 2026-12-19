@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
+import { generateClientRequestId } from '../services/dashboardApi';
 import type {
   CreateFolderInput,
   FolderSelectOption,
   IsoDateString,
+  MutationResult,
 } from '../types/dashboard';
 import { isValidIsoDateString } from '../utils/dateUtils';
 import { resolveDueDateFromDraft, TaskDueDateField } from './TaskFormFields';
@@ -15,7 +17,10 @@ interface QuickFolderModalProps {
   rootFolderOptions: FolderSelectOption[];
   defaultParentId?: string | null;
   onClose: () => void;
-  onSubmit: (input: CreateFolderInput) => boolean;
+  onSubmit: (
+    input: CreateFolderInput,
+    clientRequestId: string,
+  ) => Promise<MutationResult>;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -43,11 +48,21 @@ export function QuickFolderModal({
   const [nameError, setNameError] = useState<string | null>(null);
   const [parentError, setParentError] = useState<string | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const clientRequestIdRef = useRef<string>(generateClientRequestId());
   const modalRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -57,7 +72,9 @@ export function QuickFolderModal({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (!isSubmittingRef.current) {
+          onClose();
+        }
         return;
       }
 
@@ -110,7 +127,7 @@ export function QuickFolderModal({
     };
   }, [onClose]);
 
-  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (isSubmittingRef.current) {
@@ -151,17 +168,26 @@ export function QuickFolderModal({
       return;
     }
 
+    setSubmitError(null);
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
-    const created = onSubmit({
-      name: trimmedName,
-      parentId: resolvedParentId,
-      dueDate: dueResolution.dueDate,
-      notes: notes.trim(),
-    });
+    const result = await onSubmit(
+      {
+        name: trimmedName,
+        parentId: resolvedParentId,
+        dueDate: dueResolution.dueDate,
+        notes: notes.trim(),
+      },
+      clientRequestIdRef.current,
+    );
 
-    if (!created) {
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    if (!result.ok) {
+      setSubmitError(result.error);
       isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
@@ -171,7 +197,7 @@ export function QuickFolderModal({
     <div
       className="fixed inset-0 z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-start sm:items-center justify-center overflow-y-auto"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target === event.currentTarget && !isSubmittingRef.current) {
           onClose();
         }
       }}
@@ -198,8 +224,9 @@ export function QuickFolderModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Đóng biểu mẫu tạo hồ sơ"
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -211,6 +238,14 @@ export function QuickFolderModal({
           className="flex flex-col flex-1 min-h-0"
         >
           <div className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto flex-1">
+            {submitError !== null && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+              >
+                {submitError}
+              </div>
+            )}
             <div>
               <label
                 htmlFor="quick-folder-name"
@@ -337,7 +372,8 @@ export function QuickFolderModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              disabled={isSubmitting}
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
@@ -346,7 +382,7 @@ export function QuickFolderModal({
               disabled={isSubmitting}
               className="min-h-[44px] min-w-[120px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
-              Tạo hồ sơ
+              {isSubmitting ? 'Đang lưu...' : 'Tạo hồ sơ'}
             </button>
           </div>
         </form>

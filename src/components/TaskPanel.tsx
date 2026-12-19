@@ -12,11 +12,13 @@ import { TaskRow } from './TaskRow';
 
 interface TaskPanelProps {
   tasks: Task[];
+  totalTaskCount?: number;
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
   activeTab: TaskFilterTab;
   activeKpiFilter: KpiFilterKey | null;
   sortBy: TaskSortOption;
+  togglingTaskIds?: ReadonlySet<string>;
   onSelectTab: (tab: TaskFilterTab) => void;
   onClearKpiFilter: () => void;
   onChangeSort: (sort: TaskSortOption) => void;
@@ -26,11 +28,13 @@ interface TaskPanelProps {
 
 export function TaskPanel({
   tasks,
+  totalTaskCount,
   folderLabelMap,
   today,
   activeTab,
   activeKpiFilter,
   sortBy,
+  togglingTaskIds,
   onSelectTab,
   onClearKpiFilter,
   onChangeSort,
@@ -99,10 +103,14 @@ export function TaskPanel({
       {tasks.length === 0 ? (
         <div className="py-10 text-center">
           <p className="text-[14px] font-medium text-slate-600">
-            Không có công việc phù hợp với bộ lọc hiện tại.
+            {totalTaskCount === 0
+              ? 'Chưa có công việc nào.'
+              : 'Không có công việc phù hợp với bộ lọc hiện tại.'}
           </p>
           <p className="mt-1 text-[12.5px] text-slate-400">
-            Chọn tab khác hoặc bỏ lọc chỉ số để xem toàn bộ danh sách.
+            {totalTaskCount === 0
+              ? 'Nhấn Tạo mới ở góc trên để thêm công việc đầu tiên.'
+              : 'Chọn tab khác hoặc bỏ lọc chỉ số để xem toàn bộ danh sách.'}
           </p>
         </div>
       ) : (
@@ -118,6 +126,7 @@ export function TaskPanel({
                 task={task}
                 folderLabel={folderLabel}
                 today={today}
+                isToggling={togglingTaskIds?.has(task.id) ?? false}
                 onToggleComplete={onToggleTaskComplete}
                 onSelectTask={onSelectTask}
               />

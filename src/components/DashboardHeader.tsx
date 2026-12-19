@@ -16,6 +16,8 @@ import { formatVietnameseFullDate } from '../utils/dateUtils';
 interface DashboardHeaderProps {
   today: IsoDateString;
   createButtonRef: RefObject<HTMLButtonElement | null>;
+  isRefreshing?: boolean;
+  isCreateDisabled?: boolean;
   onRefresh: () => void;
   onOpenCreateTask: () => void;
   onOpenCreateFolder: () => void;
@@ -45,6 +47,8 @@ const CREATE_MENU_ITEMS = [
 export function DashboardHeader({
   today,
   createButtonRef,
+  isRefreshing = false,
+  isCreateDisabled = false,
   onRefresh,
   onOpenCreateTask,
   onOpenCreateFolder,
@@ -54,7 +58,6 @@ export function DashboardHeader({
 }: DashboardHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isSessionMenuOpen, setIsSessionMenuOpen] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const sessionMenuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -97,11 +100,10 @@ export function DashboardHeader({
   }, [isMenuOpen, isSessionMenuOpen]);
 
   const handleRefreshClick = () => {
-    setIsRefreshing(true);
+    if (isRefreshing) {
+      return;
+    }
     onRefresh();
-    window.setTimeout(() => {
-      setIsRefreshing(false);
-    }, 320);
   };
 
   const handleSelectMenuItem = (
@@ -135,13 +137,15 @@ export function DashboardHeader({
         <button
           type="button"
           onClick={handleRefreshClick}
-          aria-label="Làm mới dữ liệu ban đầu"
-          title="Khôi phục dữ liệu mẫu ban đầu"
-          className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 shrink-0"
+          disabled={isRefreshing}
+          aria-busy={isRefreshing}
+          aria-label="Đồng bộ dữ liệu mới nhất"
+          title="Đồng bộ dữ liệu mới nhất"
+          className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 disabled:cursor-wait transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 shrink-0"
         >
           <RefreshCw
-            className={`w-[18px] h-[18px] transition-transform duration-300 ${
-              isRefreshing ? 'rotate-180' : ''
+            className={`w-[18px] h-[18px] ${
+              isRefreshing ? 'animate-spin text-[#2563EB]' : ''
             }`}
             aria-hidden="true"
           />
@@ -235,13 +239,14 @@ export function DashboardHeader({
           <button
             ref={createButtonRef}
             type="button"
+            disabled={isCreateDisabled}
             onClick={() => {
               setIsSessionMenuOpen(false);
               setIsMenuOpen((prev) => !prev);
             }}
             aria-haspopup="menu"
             aria-expanded={isMenuOpen}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13.5px] font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-60 disabled:cursor-not-allowed text-white text-[13.5px] font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
           >
             <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
             <span>Tạo mới</span>

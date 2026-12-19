@@ -10,8 +10,15 @@ import {
   createAuthRouter,
   type AuthRouterDependencies,
 } from './auth/routes.ts';
+import {
+  createBusinessRouter,
+  type BusinessRouterDependencies,
+} from './business/routes.ts';
 
-export interface ApiAppDependencies extends AuthRouterDependencies, AuthDependencies {}
+export interface ApiAppDependencies
+  extends AuthRouterDependencies,
+    AuthDependencies,
+    BusinessRouterDependencies {}
 
 /**
  * Decoupled Express API application factory (F06.1 + F06.2-A REV01 §3.1–3.3).
@@ -25,7 +32,7 @@ export interface ApiAppDependencies extends AuthRouterDependencies, AuthDependen
  *  4. Strict `/api/auth` router (`GET /status`, `POST /login` [2 KiB], `POST /logout`,
  *     and `requireAuth`-protected `POST /logout-all`)
  *  5. Global default-deny `requireAuth` guard for ALL remaining `/api/*` routes
- *  6. 64 KiB JSON parser for authenticated routes (no business CRUD opened in F06.2)
+ *  6. 64 KiB strict JSON parser + authenticated Business CRUD router (F06.3)
  *  7. Authenticated 404 catch-all & safe JSON error handler (never SPA fallback)
  */
 export function createApiApp(deps: ApiAppDependencies = {}): Express {
@@ -88,10 +95,12 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
   const requireAuth = createRequireAuthMiddleware(deps);
   app.use('/api', requireAuth);
 
-  // 6. Standard 64 KiB JSON body parser for future authenticated business APIs (F06.3)
-  app.use('/api', express.json({ limit: '64kb' }));
+  // 6. Standard 64 KiB strict JSON body parser & authenticated Business CRUD APIs (F06.3)
+  app.use('/api', express.json({ limit: '64kb', strict: true }));
+  const businessRouter = createBusinessRouter(deps);
+  app.use('/api', businessRouter);
 
-  // 7. Authenticated catch-all 404 (no public business CRUD endpoints in F06.2)
+  // 7. Authenticated catch-all 404 (never SPA fallback; rejects DELETE/unknown paths)
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({
       ok: false,

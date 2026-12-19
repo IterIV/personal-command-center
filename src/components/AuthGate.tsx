@@ -24,6 +24,7 @@ type PendingLogoutScope = 'single' | 'all';
 export interface AuthGateRenderProps {
   onLogout: () => void;
   onLogoutAll: () => void;
+  onSessionExpired: () => void;
 }
 
 interface AuthGateProps {
@@ -258,6 +259,20 @@ export function AuthGate({ children }: AuthGateProps) {
     void performLogout('all');
   }, [performLogout]);
 
+  const handleSessionExpired = useCallback(() => {
+    abortInFlightStatusCheck();
+    generationRef.current += 1;
+    setStatusMessage(null);
+    setFailedLogoutScope(null);
+    setIsRetryingLogout(false);
+    setNotice({
+      tone: 'warning',
+      message:
+        'Phiên đăng nhập đã hết hạn hoặc đã được thu hồi. Vui lòng nhập mã PIN để tiếp tục.',
+    });
+    setStatus('unauthenticated');
+  }, [abortInFlightStatusCheck]);
+
   const handleRetryLogout = useCallback(() => {
     if (failedLogoutScope !== null) {
       void performLogout(failedLogoutScope);
@@ -301,6 +316,7 @@ export function AuthGate({ children }: AuthGateProps) {
         {children({
           onLogout: handleLogout,
           onLogoutAll: handleLogoutAll,
+          onSessionExpired: handleSessionExpired,
         })}
       </>
     );

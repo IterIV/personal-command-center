@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { findFolderProgressById } from '../selectors/dashboardSelectors';
 import { useDashboardState } from '../state/useDashboardState';
 import type {
   CreateEventInput,
   CreateFolderInput,
   CreateTaskInput,
+  MutationResult,
   UpdateEventInput,
   UpdateFolderInput,
   UpdateTaskInput,
@@ -25,11 +26,13 @@ import { WeeklyCalendar } from './WeeklyCalendar';
 interface DashboardPageProps {
   onLogout?: () => void;
   onLogoutAll?: () => void;
+  onSessionExpired?: () => void;
 }
 
 export function DashboardPage({
   onLogout,
   onLogoutAll,
+  onSessionExpired,
 }: DashboardPageProps = {}) {
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [createTaskDefaultFolderId, setCreateTaskDefaultFolderId] = useState<
@@ -58,6 +61,11 @@ export function DashboardPage({
 
   const {
     today,
+    loadStatus,
+    loadError,
+    isRefreshing,
+    actionError,
+    togglingTaskIds,
     allFolders,
     allTasks,
     allEvents,
@@ -87,6 +95,7 @@ export function DashboardPage({
     createEvent,
     updateEvent,
     dismissDashboardFeedback,
+    dismissActionError,
     handleViewFeedbackTask,
     handleViewFeedbackEvent,
     toggleTaskCompletion,
@@ -98,7 +107,7 @@ export function DashboardPage({
     handleGoToToday,
     handleSelectDate,
     handleRefresh,
-  } = useDashboardState();
+  } = useDashboardState({ onSessionExpired });
 
   const selectedTask = useMemo(
     () =>
@@ -160,15 +169,21 @@ export function DashboardPage({
   }, [activeFolderId]);
 
   const handleCreateTaskSubmit = useCallback(
-    (input: CreateTaskInput) => {
-      createTask(input);
-      setIsCreateTaskOpen(false);
-      setCreateTaskDefaultFolderId(null);
-      if (activeFolderId === null) {
-        window.requestAnimationFrame(() => {
-          createButtonRef.current?.focus();
-        });
+    async (
+      input: CreateTaskInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
+      const result = await createTask(input, clientRequestId);
+      if (result.ok) {
+        setIsCreateTaskOpen(false);
+        setCreateTaskDefaultFolderId(null);
+        if (activeFolderId === null) {
+          window.requestAnimationFrame(() => {
+            createButtonRef.current?.focus();
+          });
+        }
       }
+      return result;
     },
     [createTask, activeFolderId],
   );
@@ -194,9 +209,12 @@ export function DashboardPage({
   }, [activeFolderId]);
 
   const handleCreateFolderSubmit = useCallback(
-    (input: CreateFolderInput): boolean => {
-      const created = createFolder(input);
-      if (created !== null) {
+    async (
+      input: CreateFolderInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
+      const result = await createFolder(input, clientRequestId);
+      if (result.ok) {
         setIsCreateFolderOpen(false);
         setCreateFolderDefaultParentId(null);
         if (activeFolderId === null) {
@@ -204,9 +222,8 @@ export function DashboardPage({
             createButtonRef.current?.focus();
           });
         }
-        return true;
       }
-      return false;
+      return result;
     },
     [createFolder, activeFolderId],
   );
@@ -223,16 +240,18 @@ export function DashboardPage({
   }, []);
 
   const handleCreateEventSubmit = useCallback(
-    (input: CreateEventInput): boolean => {
-      const created = createEvent(input);
-      if (created !== null) {
+    async (
+      input: CreateEventInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
+      const result = await createEvent(input, clientRequestId);
+      if (result.ok) {
         setIsCreateEventOpen(false);
         window.requestAnimationFrame(() => {
           createButtonRef.current?.focus();
         });
-        return true;
       }
-      return false;
+      return result;
     },
     [createEvent],
   );
@@ -264,13 +283,16 @@ export function DashboardPage({
   }, [restoreEventTriggerFocus]);
 
   const handleSaveEventDetail = useCallback(
-    (eventId: string, input: UpdateEventInput): boolean => {
-      const saved = updateEvent(eventId, input);
-      if (saved) {
+    async (
+      eventId: string,
+      input: UpdateEventInput,
+    ): Promise<MutationResult> => {
+      const result = await updateEvent(eventId, input);
+      if (result.ok) {
         setSelectedEventId(null);
         restoreEventTriggerFocus();
       }
-      return saved;
+      return result;
     },
     [updateEvent, restoreEventTriggerFocus],
   );
@@ -321,7 +343,10 @@ export function DashboardPage({
   );
 
   const handleSaveFolderDetail = useCallback(
-    (folderId: string, input: UpdateFolderInput): boolean => {
+    async (
+      folderId: string,
+      input: UpdateFolderInput,
+    ): Promise<MutationResult> => {
       return updateFolder(folderId, input);
     },
     [updateFolder],
@@ -369,28 +394,21 @@ export function DashboardPage({
   }, [restoreDetailTriggerFocus]);
 
   const handleSaveTaskDetail = useCallback(
-    (taskId: string, input: UpdateTaskInput): boolean => {
-      const saved = updateTask(taskId, input);
-      if (saved) {
+    async (
+      taskId: string,
+      input: UpdateTaskInput,
+    ): Promise<MutationResult> => {
+      const result = await updateTask(taskId, input);
+      if (result.ok) {
         setSelectedTaskId(null);
         restoreDetailTriggerFocus();
       }
-      return saved;
+      return result;
     },
     [updateTask, restoreDetailTriggerFocus],
   );
 
   const handleDashboardRefresh = useCallback(() => {
-    setSelectedTaskId(null);
-    setSelectedEventId(null);
-    setActiveFolderId(null);
-    setExpandedChildIdsByParent({});
-    setIsCreateTaskOpen(false);
-    setCreateTaskDefaultFolderId(null);
-    setIsCreateFolderOpen(false);
-    setCreateFolderDefaultParentId(null);
-    setIsCreateEventOpen(false);
-    taskOpenedFromFolderRef.current = false;
     handleRefresh();
   }, [handleRefresh]);
 
@@ -400,6 +418,8 @@ export function DashboardPage({
         <DashboardHeader
           today={today}
           createButtonRef={createButtonRef}
+          isRefreshing={isRefreshing || loadStatus === 'loading'}
+          isCreateDisabled={loadStatus !== 'ready'}
           onRefresh={handleDashboardRefresh}
           onOpenCreateTask={handleOpenCreateTaskFromHeader}
           onOpenCreateFolder={handleOpenCreateFolderFromHeader}
@@ -408,7 +428,91 @@ export function DashboardPage({
           onLogoutAll={onLogoutAll}
         />
 
-        {dashboardFeedback !== null && (
+        {loadStatus === 'loading' ? (
+          <section
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl bg-white border border-slate-200/85 px-6 py-14 flex flex-col items-center justify-center text-center shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+          >
+            <div
+              className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 text-[#2563EB] inline-flex items-center justify-center"
+              aria-hidden="true"
+            >
+              <RefreshCw className="w-5 h-5 animate-spin" />
+            </div>
+            <p className="mt-3.5 text-[15px] font-semibold text-slate-900">
+              Đang tải dữ liệu công việc...
+            </p>
+            <p className="mt-1 text-[13px] text-slate-500">
+              Đang đồng bộ danh sách công việc, hồ sơ và lịch tuần từ máy chủ.
+            </p>
+          </section>
+        ) : loadStatus === 'error' ? (
+          <section
+            role="alert"
+            className="rounded-2xl bg-white border border-red-200/90 px-6 py-12 flex flex-col items-center justify-center text-center shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+          >
+            <div
+              className="w-11 h-11 rounded-xl bg-red-50 border border-red-200/80 text-red-600 inline-flex items-center justify-center"
+              aria-hidden="true"
+            >
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <p className="mt-3.5 text-[15px] font-semibold text-slate-900">
+              Không thể tải dữ liệu từ máy chủ
+            </p>
+            <p className="mt-1 max-w-[440px] text-[13px] text-slate-600 leading-relaxed">
+              {loadError ??
+                'Dịch vụ dữ liệu tạm thời gián đoạn. Vui lòng thử tải lại.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleDashboardRefresh}
+              className="mt-5 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13.5px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            >
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              <span>Thử lại</span>
+            </button>
+          </section>
+        ) : (
+          <>
+            {actionError !== null && (
+              <div
+                role="alert"
+                className="px-3.5 py-2 rounded-xl bg-red-50 border border-red-200/90 flex items-center justify-between gap-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle
+                    className="w-4 h-4 text-red-600 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="text-[13px] font-medium text-red-800 truncate">
+                    {actionError}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0 -my-1.5 -mr-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDashboardRefresh}
+                    disabled={isRefreshing}
+                    className="min-h-[44px] px-3 rounded-lg text-[12.5px] font-semibold text-red-700 hover:bg-red-100/70 active:bg-red-200/60 disabled:opacity-60 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  >
+                    Thử lại
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissActionError}
+                    aria-label="Đóng thông báo lỗi"
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-lg text-red-500 hover:bg-red-100/70 hover:text-red-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {dashboardFeedback !== null && (
           <div
             role="status"
             aria-live="polite"
@@ -521,11 +625,13 @@ export function DashboardPage({
         <main className="grid grid-cols-1 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-3.5 items-start">
           <TaskPanel
             tasks={visibleTasks}
+            totalTaskCount={allTasks.length}
             folderLabelMap={folderLabelMap}
             today={today}
             activeTab={activeTab}
             activeKpiFilter={activeKpiFilter}
             sortBy={sortBy}
+            togglingTaskIds={togglingTaskIds}
             onSelectTab={handleSelectTab}
             onClearKpiFilter={handleClearKpiFilter}
             onChangeSort={setSortBy}
@@ -556,9 +662,12 @@ export function DashboardPage({
             />
           </div>
         </main>
+          </>
+        )}
       </div>
 
-      {activeFolderProgress !== null &&
+      {loadStatus === 'ready' &&
+        activeFolderProgress !== null &&
         selectedTask === null &&
         selectedEvent === null && (
           <FolderDetailDrawer
@@ -571,6 +680,7 @@ export function DashboardPage({
             expandedChildIds={
               expandedChildIdsByParent[activeFolderProgress.folder.id] ?? []
             }
+            togglingTaskIds={togglingTaskIds}
             isSuspended={
               isCreateTaskOpen || isCreateFolderOpen || isCreateEventOpen
             }
@@ -585,7 +695,7 @@ export function DashboardPage({
           />
         )}
 
-      {selectedTask !== null && (
+      {loadStatus === 'ready' && selectedTask !== null && (
         <TaskDetailDrawer
           key={selectedTask.id}
           task={selectedTask}
@@ -597,16 +707,18 @@ export function DashboardPage({
         />
       )}
 
-      {selectedEvent !== null && selectedTask === null && (
-        <EventDetailDrawer
-          key={selectedEvent.id}
-          eventItem={selectedEvent}
-          onClose={handleCloseEventDetail}
-          onSave={handleSaveEventDetail}
-        />
-      )}
+      {loadStatus === 'ready' &&
+        selectedEvent !== null &&
+        selectedTask === null && (
+          <EventDetailDrawer
+            key={selectedEvent.id}
+            eventItem={selectedEvent}
+            onClose={handleCloseEventDetail}
+            onSave={handleSaveEventDetail}
+          />
+        )}
 
-      {isCreateTaskOpen && (
+      {loadStatus === 'ready' && isCreateTaskOpen && (
         <QuickTaskModal
           today={today}
           folderOptions={folderOptions}
@@ -616,7 +728,7 @@ export function DashboardPage({
         />
       )}
 
-      {isCreateFolderOpen && (
+      {loadStatus === 'ready' && isCreateFolderOpen && (
         <QuickFolderModal
           today={today}
           rootFolderOptions={rootFolderOptions}
@@ -626,7 +738,7 @@ export function DashboardPage({
         />
       )}
 
-      {isCreateEventOpen && (
+      {loadStatus === 'ready' && isCreateEventOpen && (
         <QuickEventModal
           today={today}
           onClose={handleCloseCreateEvent}

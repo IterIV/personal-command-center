@@ -15,6 +15,7 @@ interface TaskRowProps {
   task: Task;
   folderLabel: string;
   today: IsoDateString;
+  isToggling?: boolean;
   onToggleComplete: (taskId: string) => void;
   onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
 }
@@ -36,6 +37,7 @@ export function TaskRow({
   task,
   folderLabel,
   today,
+  isToggling = false,
   onToggleComplete,
   onSelectTask,
 }: TaskRowProps) {
@@ -61,13 +63,15 @@ export function TaskRow({
       <button
         type="button"
         onClick={() => onToggleComplete(task.id)}
+        disabled={isToggling}
+        aria-busy={isToggling}
         aria-label={
           isDone
             ? `Đánh dấu chưa hoàn thành: ${task.title}`
             : `Đánh dấu hoàn thành: ${task.title}`
         }
         aria-pressed={isDone}
-        className="w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
+        className="w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg disabled:opacity-55 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
       >
         <span
           className={`w-[19px] h-[19px] rounded-[5px] border flex items-center justify-center transition-colors ${

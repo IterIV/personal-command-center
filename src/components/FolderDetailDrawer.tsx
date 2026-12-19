@@ -15,6 +15,7 @@ import type {
   Folder,
   FolderProgress,
   IsoDateString,
+  MutationResult,
   Task,
   UpdateFolderInput,
 } from '../types/dashboard';
@@ -38,6 +39,7 @@ interface FolderDetailDrawerProps {
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
   expandedChildIds: string[];
+  togglingTaskIds?: ReadonlySet<string>;
   isSuspended: boolean;
   onToggleExpandChild: (childFolderId: string) => void;
   onNavigateToFolder: (folderId: string) => void;
@@ -45,7 +47,10 @@ interface FolderDetailDrawerProps {
   onOpenCreateChildFolder: (parentFolderId: string) => void;
   onToggleTaskComplete: (taskId: string) => void;
   onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
-  onSaveFolder: (folderId: string, input: UpdateFolderInput) => boolean;
+  onSaveFolder: (
+    folderId: string,
+    input: UpdateFolderInput,
+  ) => Promise<MutationResult>;
   onClose: () => void;
 }
 
@@ -64,6 +69,7 @@ export function FolderDetailDrawer({
   folderLabelMap,
   today,
   expandedChildIds,
+  togglingTaskIds,
   isSuspended,
   onToggleExpandChild,
   onNavigateToFolder,
@@ -89,12 +95,21 @@ export function FolderDetailDrawer({
 
   const [nameTouched, setNameTouched] = useState(false);
   const [dateTouched, setDateTouched] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingAction, setPendingAction] =
     useState<PendingDiscardAction | null>(null);
 
   const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -163,6 +178,7 @@ export function FolderDetailDrawer({
     setNotes(folder.notes);
     setNameTouched(false);
     setDateTouched(false);
+    setSubmitError(null);
     setIsSubmitting(false);
     isSubmittingRef.current = false;
   }, [folder.name, folder.dueDate, folder.notes, today]);
@@ -196,6 +212,9 @@ export function FolderDetailDrawer({
 
   const requestAction = useCallback(
     (action: PendingDiscardAction) => {
+      if (isSubmittingRef.current) {
+        return;
+      }
       if (isDirty) {
         setPendingAction(action);
         return;
@@ -305,7 +324,7 @@ export function FolderDetailDrawer({
     };
   }, [isSuspended, pendingAction, requestAction]);
 
-  const handleEditSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleEditSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (isSubmittingRef.current) {
@@ -322,25 +341,30 @@ export function FolderDetailDrawer({
       return;
     }
 
+    setSubmitError(null);
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
-    const saved = onSaveFolder(folder.id, {
+    const result = await onSaveFolder(folder.id, {
       name: trimmedName,
       dueDate: dueResolution.dueDate,
       notes: normalizedNotes,
     });
 
-    if (saved) {
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+
+    if (result.ok) {
       setIsEditing(false);
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
       window.requestAnimationFrame(() => {
         closeButtonRef.current?.focus();
       });
     } else {
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
+      setSubmitError(result.error);
     }
   };
 
@@ -394,8 +418,9 @@ export function FolderDetailDrawer({
               ref={closeButtonRef}
               type="button"
               onClick={() => requestAction({ type: 'close' })}
+              disabled={isSubmitting}
               aria-label="Đóng chi tiết hồ sơ"
-              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -410,6 +435,14 @@ export function FolderDetailDrawer({
               noValidate
               className="space-y-4"
             >
+              {submitError !== null && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+                >
+                  {submitError}
+                </div>
+              )}
               <div>
                 <label
                   htmlFor="edit-folder-name"
@@ -756,6 +789,10 @@ export function FolderDetailDrawer({
                                         task={childTask}
                                         folderLabel={childNode.folder.name}
                                         today={today}
+                                        isToggling={
+                                          togglingTaskIds?.has(childTask.id) ??
+                                          false
+                                        }
                                         onToggleComplete={onToggleTaskComplete}
                                         onSelectTask={onSelectTask}
                                       />
@@ -798,6 +835,7 @@ export function FolderDetailDrawer({
                         task={directTask}
                         folderLabel={folderLabelMap[folder.id] ?? folder.name}
                         today={today}
+                        isToggling={togglingTaskIds?.has(directTask.id) ?? false}
                         onToggleComplete={onToggleTaskComplete}
                         onSelectTask={onSelectTask}
                       />
@@ -814,7 +852,8 @@ export function FolderDetailDrawer({
             <button
               type="button"
               onClick={() => requestAction({ type: 'cancel_edit' })}
-              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              disabled={isSubmitting}
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               Hủy
             </button>
@@ -824,7 +863,7 @@ export function FolderDetailDrawer({
               disabled={!isDirty || !isFormValid || isSubmitting}
               className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
-              Lưu thay đổi
+              {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
             </button>
           </div>
         )}

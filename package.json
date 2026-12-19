@@ -18,7 +18,8 @@
     "db:verify": "tsx server/scripts/verify-schema.ts",
     "auth:hash-pin": "tsx server/scripts/hash-pin.ts",
     "auth:unlock": "tsx server/scripts/unlock-auth.ts",
-    "auth:test": "tsx server/scripts/test-auth-security.ts"
+    "auth:test": "tsx server/scripts/test-auth-security.ts",
+    "business:test": "tsx server/scripts/test-business-api.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

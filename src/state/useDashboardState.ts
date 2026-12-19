@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createMockDashboardData } from '../data/mockDashboardData';
 import {
   buildAgendaItems,
   buildFolderLabelMap,
@@ -13,6 +12,16 @@ import {
   isDateVisibleInCalendarScope,
   validateFolderParentRelation,
 } from '../selectors/dashboardSelectors';
+import {
+  createEventApi,
+  createFolderApi,
+  createTaskApi,
+  fetchDashboardSnapshot,
+  toggleTaskCompletionApi,
+  updateEventApi,
+  updateFolderApi,
+  updateTaskApi,
+} from '../services/dashboardApi';
 import type {
   AgendaScope,
   CalendarEvent,
@@ -24,6 +33,7 @@ import type {
   Folder,
   IsoDateString,
   KpiFilterKey,
+  MutationResult,
   Task,
   TaskFilterTab,
   TaskSortOption,
@@ -33,7 +43,6 @@ import type {
 } from '../types/dashboard';
 import {
   addDays,
-  getCurrentTimestampInVietnam,
   getTodayIsoInVietnam,
   getWeekStartMonday,
   isEndTimeAfterStartTime,
@@ -41,14 +50,62 @@ import {
   isValidTime24h,
 } from '../utils/dateUtils';
 
-export function useDashboardState() {
-  const [today, setToday] = useState<IsoDateString>(() => getTodayIsoInVietnam());
-  const [dataset, setDataset] = useState<DashboardDataset>(() =>
-    createMockDashboardData(getTodayIsoInVietnam()),
+export type DashboardLoadStatus = 'loading' | 'ready' | 'error';
+
+export interface UseDashboardStateOptions {
+  onSessionExpired?: () => void;
+}
+
+const EMPTY_DATASET: DashboardDataset = {
+  folders: [],
+  tasks: [],
+  events: [],
+};
+
+function upsertFolderById(folders: Folder[], incoming: Folder): Folder[] {
+  const index = folders.findIndex((item) => item.id === incoming.id);
+  if (index === -1) {
+    return [...folders, incoming];
+  }
+  return folders.map((item) => (item.id === incoming.id ? incoming : item));
+}
+
+function upsertTaskAtTopById(tasks: Task[], incoming: Task): Task[] {
+  const index = tasks.findIndex((item) => item.id === incoming.id);
+  if (index === -1) {
+    return [incoming, ...tasks];
+  }
+  return tasks.map((item) => (item.id === incoming.id ? incoming : item));
+}
+
+function upsertEventById(
+  events: CalendarEvent[],
+  incoming: CalendarEvent,
+): CalendarEvent[] {
+  const index = events.findIndex((item) => item.id === incoming.id);
+  if (index === -1) {
+    return [...events, incoming];
+  }
+  return events.map((item) => (item.id === incoming.id ? incoming : item));
+}
+
+export function useDashboardState(options: UseDashboardStateOptions = {}) {
+  const [today, setToday] = useState<IsoDateString>(() =>
+    getTodayIsoInVietnam(),
+  );
+  const [dataset, setDataset] = useState<DashboardDataset>(EMPTY_DATASET);
+  const [loadStatus, setLoadStatus] = useState<DashboardLoadStatus>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [togglingTaskIds, setTogglingTaskIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
   );
 
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('all');
-  const [activeKpiFilter, setActiveKpiFilter] = useState<KpiFilterKey | null>(null);
+  const [activeKpiFilter, setActiveKpiFilter] = useState<KpiFilterKey | null>(
+    null,
+  );
   const [sortBy, setSortBy] = useState<TaskSortOption>('priority');
 
   const [weekStartMonday, setWeekStartMonday] = useState<IsoDateString>(() =>
@@ -61,9 +118,135 @@ export function useDashboardState() {
 
   const [dashboardFeedback, setDashboardFeedback] =
     useState<DashboardFeedback | null>(null);
-  const nextTaskSeqRef = useRef(1);
-  const nextFolderSeqRef = useRef(1);
-  const nextEventSeqRef = useRef(1);
+
+  const onSessionExpiredRef = useRef(options.onSessionExpired);
+  onSessionExpiredRef.current = options.onSessionExpired;
+
+  const isMountedRef = useRef(true);
+  const hasLoadedOnceRef = useRef(false);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSequenceRef = useRef(0);
+  const togglingTaskIdsRef = useRef<Set<string>>(new Set());
+
+  const datasetRef = useRef(dataset);
+  datasetRef.current = dataset;
+
+  const filterContextRef = useRef({
+    today,
+    activeTab,
+    activeKpiFilter,
+    selectedDate,
+    weekStartMonday,
+    agendaScope,
+  });
+  filterContextRef.current = {
+    today,
+    activeTab,
+    activeKpiFilter,
+    selectedDate,
+    weekStartMonday,
+    agendaScope,
+  };
+
+  const notifySessionExpired = useCallback(() => {
+    if (loadAbortRef.current !== null) {
+      loadAbortRef.current.abort();
+      loadAbortRef.current = null;
+    }
+    onSessionExpiredRef.current?.();
+  }, []);
+
+  const loadSnapshot = useCallback(
+    async (mode: 'initial' | 'refresh') => {
+      if (loadAbortRef.current !== null) {
+        loadAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const requestSeq = ++loadSequenceRef.current;
+
+      if (mode === 'initial' || !hasLoadedOnceRef.current) {
+        setLoadStatus('loading');
+        setLoadError(null);
+      } else {
+        setIsRefreshing(true);
+        setActionError(null);
+      }
+
+      try {
+        const result = await fetchDashboardSnapshot(controller.signal);
+
+        if (!isMountedRef.current || loadSequenceRef.current !== requestSeq) {
+          return;
+        }
+
+        if (!result.ok) {
+          if (result.kind === 'unauthorized') {
+            notifySessionExpired();
+            return;
+          }
+
+          if (!hasLoadedOnceRef.current) {
+            setLoadError(result.message);
+            setLoadStatus('error');
+          } else {
+            setActionError(result.message);
+          }
+          return;
+        }
+
+        const { folders, tasks, events, serverToday } = result.data;
+        const isFirstLoad = !hasLoadedOnceRef.current;
+        hasLoadedOnceRef.current = true;
+
+        setDataset({ folders, tasks, events });
+        setToday(serverToday);
+        setLoadError(null);
+        setActionError(null);
+        setLoadStatus('ready');
+
+        if (isFirstLoad) {
+          setWeekStartMonday(getWeekStartMonday(serverToday));
+          setSelectedDate(serverToday);
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+        if (!isMountedRef.current || loadSequenceRef.current !== requestSeq) {
+          return;
+        }
+        const fallbackMessage =
+          'Không thể tải dữ liệu từ máy chủ. Vui lòng thử lại.';
+        if (!hasLoadedOnceRef.current) {
+          setLoadError(fallbackMessage);
+          setLoadStatus('error');
+        } else {
+          setActionError(fallbackMessage);
+        }
+      } finally {
+        if (loadAbortRef.current === controller) {
+          loadAbortRef.current = null;
+        }
+        if (isMountedRef.current && loadSequenceRef.current === requestSeq) {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [notifySessionExpired],
+  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    void loadSnapshot('initial');
+    return () => {
+      isMountedRef.current = false;
+      if (loadAbortRef.current !== null) {
+        loadAbortRef.current.abort();
+        loadAbortRef.current = null;
+      }
+    };
+  }, [loadSnapshot]);
 
   useEffect(() => {
     if (dashboardFeedback === null) {
@@ -79,85 +262,111 @@ export function useDashboardState() {
   }, [dashboardFeedback]);
 
   const createFolder = useCallback(
-    (input: CreateFolderInput): Folder | null => {
+    async (
+      input: CreateFolderInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
       const trimmedName = input.name.trim();
       if (trimmedName.length === 0) {
-        return null;
+        return { ok: false, error: 'Vui lòng nhập tên hồ sơ.' };
       }
       if (input.dueDate !== null && !isValidIsoDateString(input.dueDate)) {
-        return null;
+        return {
+          ok: false,
+          error: 'Ngày thời hạn không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
 
-      const nextId = `folder-new-${nextFolderSeqRef.current}`;
       const relationCheck = validateFolderParentRelation(
-        dataset.folders,
+        datasetRef.current.folders,
         input.parentId,
-        nextId,
       );
       if (!relationCheck.valid) {
-        return null;
+        return {
+          ok: false,
+          error: 'Hồ sơ cấp trên không hợp lệ hoặc không phải hồ sơ lớn.',
+        };
       }
 
-      nextFolderSeqRef.current += 1;
+      const result = await createFolderApi(
+        {
+          name: trimmedName,
+          parentId: input.parentId,
+          dueDate: input.dueDate,
+          notes: input.notes.trim(),
+        },
+        clientRequestId,
+      );
 
-      const newFolder: Folder = {
-        id: nextId,
-        name: trimmedName,
-        parentId: input.parentId,
-        dueDate: input.dueDate,
-        notes: input.notes.trim(),
-        createdAt: getCurrentTimestampInVietnam(),
-      };
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
 
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const createdFolder = result.data;
       setDataset((prev) => ({
         ...prev,
-        folders: [...prev.folders, newFolder],
+        folders: upsertFolderById(prev.folders, createdFolder),
       }));
-
+      setActionError(null);
       setDashboardFeedback({
         entity: 'folder',
         action: 'created',
-        itemId: newFolder.id,
-        itemTitle: newFolder.name,
+        itemId: createdFolder.id,
+        itemTitle: createdFolder.name,
         isVisibleInCurrentFilter: true,
       });
 
-      return newFolder;
+      return { ok: true };
     },
-    [dataset.folders],
+    [notifySessionExpired],
   );
 
   const updateFolder = useCallback(
-    (folderId: string, input: UpdateFolderInput): boolean => {
+    async (
+      folderId: string,
+      input: UpdateFolderInput,
+    ): Promise<MutationResult> => {
       const trimmedName = input.name.trim();
       if (trimmedName.length === 0) {
-        return false;
+        return { ok: false, error: 'Vui lòng nhập tên hồ sơ.' };
       }
       if (input.dueDate !== null && !isValidIsoDateString(input.dueDate)) {
-        return false;
+        return {
+          ok: false,
+          error: 'Ngày thời hạn không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
 
-      const existingFolder = dataset.folders.find(
-        (folder) => folder.id === folderId,
-      );
-      if (!existingFolder) {
-        return false;
-      }
-
-      const updatedFolder: Folder = {
-        ...existingFolder,
+      const result = await updateFolderApi(folderId, {
         name: trimmedName,
         dueDate: input.dueDate,
         notes: input.notes.trim(),
-      };
+      });
 
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const updatedFolder = result.data;
       setDataset((prev) => ({
         ...prev,
-        folders: prev.folders.map((folder) =>
-          folder.id === folderId ? updatedFolder : folder,
-        ),
+        folders: upsertFolderById(prev.folders, updatedFolder),
       }));
-
+      setActionError(null);
       setDashboardFeedback({
         entity: 'folder',
         action: 'updated',
@@ -166,122 +375,142 @@ export function useDashboardState() {
         isVisibleInCurrentFilter: true,
       });
 
-      return true;
+      return { ok: true };
     },
-    [dataset.folders],
+    [notifySessionExpired],
   );
 
   const createTask = useCallback(
-    (input: CreateTaskInput) => {
+    async (
+      input: CreateTaskInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
       const trimmedTitle = input.title.trim();
       if (trimmedTitle.length === 0) {
-        return;
+        return { ok: false, error: 'Vui lòng nhập tên công việc.' };
       }
       if (input.dueDate !== null && !isValidIsoDateString(input.dueDate)) {
-        return;
+        return {
+          ok: false,
+          error: 'Ngày thời hạn không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
       if (
         input.folderId !== null &&
-        !dataset.folders.some((folder) => folder.id === input.folderId)
+        !datasetRef.current.folders.some(
+          (folder) => folder.id === input.folderId,
+        )
       ) {
-        return;
+        return { ok: false, error: 'Hồ sơ tham chiếu không tồn tại.' };
       }
 
-      const newTask: Task = {
-        id: `task-new-${nextTaskSeqRef.current++}`,
-        title: trimmedTitle,
-        folderId: input.folderId,
-        status: 'not_started',
-        previousStatus: 'not_started',
-        priority: input.priority,
-        dueDate: input.dueDate,
-        completedAt: null,
-        notes: input.notes.trim(),
-        createdAt: getCurrentTimestampInVietnam(),
-      };
+      const result = await createTaskApi(
+        {
+          title: trimmedTitle,
+          dueDate: input.dueDate,
+          priority: input.priority,
+          folderId: input.folderId,
+          notes: input.notes.trim(),
+        },
+        clientRequestId,
+      );
 
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const createdTask = result.data;
       setDataset((prev) => ({
         ...prev,
-        tasks: [newTask, ...prev.tasks],
+        tasks: upsertTaskAtTopById(prev.tasks, createdTask),
       }));
+      setActionError(null);
 
+      const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
-        newTask,
-        today,
-        activeTab,
-        activeKpiFilter,
+        createdTask,
+        ctx.today,
+        ctx.activeTab,
+        ctx.activeKpiFilter,
       );
 
       setDashboardFeedback({
         entity: 'task',
         action: 'created',
-        itemId: newTask.id,
-        itemTitle: newTask.title,
+        itemId: createdTask.id,
+        itemTitle: createdTask.title,
         isVisibleInCurrentFilter,
       });
+
+      return { ok: true };
     },
-    [dataset.folders, today, activeTab, activeKpiFilter],
+    [notifySessionExpired],
   );
 
   const updateTask = useCallback(
-    (taskId: string, input: UpdateTaskInput): boolean => {
+    async (
+      taskId: string,
+      input: UpdateTaskInput,
+    ): Promise<MutationResult> => {
       const trimmedTitle = input.title.trim();
       if (trimmedTitle.length === 0) {
-        return false;
+        return { ok: false, error: 'Vui lòng nhập tên công việc.' };
       }
       if (input.dueDate !== null && !isValidIsoDateString(input.dueDate)) {
-        return false;
+        return {
+          ok: false,
+          error: 'Ngày thời hạn không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
       if (
         input.folderId !== null &&
-        !dataset.folders.some((folder) => folder.id === input.folderId)
+        !datasetRef.current.folders.some(
+          (folder) => folder.id === input.folderId,
+        )
       ) {
-        return false;
+        return { ok: false, error: 'Hồ sơ được chọn không tồn tại.' };
       }
 
-      const existingTask = dataset.tasks.find((task) => task.id === taskId);
-      if (!existingTask) {
-        return false;
-      }
-
-      let nextCompletedAt: IsoDateString | null = existingTask.completedAt;
-      let nextPreviousStatus: Exclude<Task['status'], 'done'> =
-        existingTask.previousStatus;
-
-      if (input.status === 'done') {
-        if (existingTask.status !== 'done') {
-          nextPreviousStatus = existingTask.status;
-          nextCompletedAt = today;
-        }
-      } else {
-        nextPreviousStatus = input.status;
-        nextCompletedAt = null;
-      }
-
-      const updatedTask: Task = {
-        ...existingTask,
+      const result = await updateTaskApi(taskId, {
         title: trimmedTitle,
         status: input.status,
-        previousStatus: nextPreviousStatus,
         dueDate: input.dueDate,
         priority: input.priority,
         folderId: input.folderId,
         notes: input.notes.trim(),
-        completedAt: nextCompletedAt,
-      };
+      });
 
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const updatedTask = result.data;
       setDataset((prev) => ({
         ...prev,
-        tasks: prev.tasks.map((task) =>
-          task.id === taskId ? updatedTask : task,
-        ),
+        tasks: upsertTaskAtTopById(prev.tasks, updatedTask),
       }));
+      setActionError(null);
 
+      const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
         updatedTask,
-        today,
-        activeTab,
-        activeKpiFilter,
+        ctx.today,
+        ctx.activeTab,
+        ctx.activeKpiFilter,
       );
 
       setDashboardFeedback({
@@ -292,19 +521,25 @@ export function useDashboardState() {
         isVisibleInCurrentFilter,
       });
 
-      return true;
+      return { ok: true };
     },
-    [dataset.folders, dataset.tasks, today, activeTab, activeKpiFilter],
+    [notifySessionExpired],
   );
 
   const createEvent = useCallback(
-    (input: CreateEventInput): CalendarEvent | null => {
+    async (
+      input: CreateEventInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
       const trimmedTitle = input.title.trim();
       if (trimmedTitle.length === 0) {
-        return null;
+        return { ok: false, error: 'Vui lòng nhập tên sự kiện.' };
       }
       if (!isValidIsoDateString(input.date)) {
-        return null;
+        return {
+          ok: false,
+          error: 'Ngày diễn ra không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
 
       let resolvedStartTime: string | null = null;
@@ -318,59 +553,82 @@ export function useDashboardState() {
           !isValidTime24h(input.endTime) ||
           !isEndTimeAfterStartTime(input.startTime, input.endTime)
         ) {
-          return null;
+          return {
+            ok: false,
+            error: 'Giờ kết thúc phải sau giờ bắt đầu trong cùng một ngày.',
+          };
         }
         resolvedStartTime = input.startTime;
         resolvedEndTime = input.endTime;
       }
 
-      const newEvent: CalendarEvent = {
-        id: `event-new-${nextEventSeqRef.current++}`,
-        title: trimmedTitle,
-        date: input.date,
-        isAllDay: input.isAllDay,
-        startTime: resolvedStartTime,
-        endTime: resolvedEndTime,
-        location: input.location.trim(),
-        notes: input.notes.trim(),
-        createdAt: getCurrentTimestampInVietnam(),
-        folderId: null,
-      };
+      const result = await createEventApi(
+        {
+          title: trimmedTitle,
+          date: input.date,
+          isAllDay: input.isAllDay,
+          startTime: resolvedStartTime,
+          endTime: resolvedEndTime,
+          location: input.location.trim(),
+          notes: input.notes.trim(),
+        },
+        clientRequestId,
+      );
 
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const createdEvent = result.data;
       setDataset((prev) => ({
         ...prev,
-        events: [...prev.events, newEvent],
+        events: upsertEventById(prev.events, createdEvent),
       }));
+      setActionError(null);
 
+      const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
-        newEvent.date,
-        selectedDate,
-        weekStartMonday,
-        agendaScope,
+        createdEvent.date,
+        ctx.selectedDate,
+        ctx.weekStartMonday,
+        ctx.agendaScope,
       );
 
       setDashboardFeedback({
         entity: 'event',
         action: 'created',
-        itemId: newEvent.id,
-        itemTitle: newEvent.title,
+        itemId: createdEvent.id,
+        itemTitle: createdEvent.title,
         isVisibleInCurrentFilter,
-        targetDate: newEvent.date,
+        targetDate: createdEvent.date,
       });
 
-      return newEvent;
+      return { ok: true };
     },
-    [selectedDate, weekStartMonday, agendaScope],
+    [notifySessionExpired],
   );
 
   const updateEvent = useCallback(
-    (eventId: string, input: UpdateEventInput): boolean => {
+    async (
+      eventId: string,
+      input: UpdateEventInput,
+    ): Promise<MutationResult> => {
       const trimmedTitle = input.title.trim();
       if (trimmedTitle.length === 0) {
-        return false;
+        return { ok: false, error: 'Vui lòng nhập tên sự kiện.' };
       }
       if (!isValidIsoDateString(input.date)) {
-        return false;
+        return {
+          ok: false,
+          error: 'Ngày diễn ra không hợp lệ (định dạng YYYY-MM-DD).',
+        };
       }
 
       let resolvedStartTime: string | null = null;
@@ -384,19 +642,16 @@ export function useDashboardState() {
           !isValidTime24h(input.endTime) ||
           !isEndTimeAfterStartTime(input.startTime, input.endTime)
         ) {
-          return false;
+          return {
+            ok: false,
+            error: 'Giờ kết thúc phải sau giờ bắt đầu trong cùng một ngày.',
+          };
         }
         resolvedStartTime = input.startTime;
         resolvedEndTime = input.endTime;
       }
 
-      const existingEvent = dataset.events.find((event) => event.id === eventId);
-      if (!existingEvent) {
-        return false;
-      }
-
-      const updatedEvent: CalendarEvent = {
-        ...existingEvent,
+      const result = await updateEventApi(eventId, {
         title: trimmedTitle,
         date: input.date,
         isAllDay: input.isAllDay,
@@ -404,20 +659,32 @@ export function useDashboardState() {
         endTime: resolvedEndTime,
         location: input.location.trim(),
         notes: input.notes.trim(),
-      };
+      });
 
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message };
+      }
+
+      const updatedEvent = result.data;
       setDataset((prev) => ({
         ...prev,
-        events: prev.events.map((event) =>
-          event.id === eventId ? updatedEvent : event,
-        ),
+        events: upsertEventById(prev.events, updatedEvent),
       }));
+      setActionError(null);
 
+      const ctx = filterContextRef.current;
       const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
         updatedEvent.date,
-        selectedDate,
-        weekStartMonday,
-        agendaScope,
+        ctx.selectedDate,
+        ctx.weekStartMonday,
+        ctx.agendaScope,
       );
 
       setDashboardFeedback({
@@ -429,13 +696,17 @@ export function useDashboardState() {
         targetDate: updatedEvent.date,
       });
 
-      return true;
+      return { ok: true };
     },
-    [dataset.events, selectedDate, weekStartMonday, agendaScope],
+    [notifySessionExpired],
   );
 
   const dismissDashboardFeedback = useCallback(() => {
     setDashboardFeedback(null);
+  }, []);
+
+  const dismissActionError = useCallback(() => {
+    setActionError(null);
   }, []);
 
   const handleViewFeedbackTask = useCallback(() => {
@@ -455,30 +726,46 @@ export function useDashboardState() {
   }, []);
 
   const toggleTaskCompletion = useCallback(
-    (taskId: string) => {
-      setDataset((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((task) => {
-          if (task.id !== taskId) {
-            return task;
+    async (taskId: string) => {
+      if (togglingTaskIdsRef.current.has(taskId)) {
+        return;
+      }
+
+      togglingTaskIdsRef.current.add(taskId);
+      setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
+      setActionError(null);
+
+      try {
+        const result = await toggleTaskCompletionApi(taskId);
+
+        if (!isMountedRef.current) {
+          return;
+        }
+
+        if (!result.ok) {
+          if (result.kind === 'unauthorized') {
+            notifySessionExpired();
+            return;
           }
-          if (task.status === 'done') {
-            return {
-              ...task,
-              status: task.previousStatus,
-              completedAt: null,
-            };
-          }
-          return {
-            ...task,
-            previousStatus: task.status,
-            status: 'done',
-            completedAt: today,
-          };
-        }),
-      }));
+          setActionError(result.message);
+          return;
+        }
+
+        const updatedTask = result.data;
+        setDataset((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((task) =>
+            task.id === updatedTask.id ? updatedTask : task,
+          ),
+        }));
+      } finally {
+        togglingTaskIdsRef.current.delete(taskId);
+        if (isMountedRef.current) {
+          setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
+        }
+      }
     },
-    [today],
+    [notifySessionExpired],
   );
 
   const handleSelectTab = useCallback((tab: TaskFilterTab) => {
@@ -511,10 +798,9 @@ export function useDashboardState() {
   }, []);
 
   const handleGoToToday = useCallback(() => {
-    const freshToday = getTodayIsoInVietnam();
-    setToday(freshToday);
-    setWeekStartMonday(getWeekStartMonday(freshToday));
-    setSelectedDate(freshToday);
+    const targetToday = filterContextRef.current.today;
+    setWeekStartMonday(getWeekStartMonday(targetToday));
+    setSelectedDate(targetToday);
     setAgendaScope('selected_day');
   }, []);
 
@@ -524,17 +810,8 @@ export function useDashboardState() {
   }, []);
 
   const handleRefresh = useCallback(() => {
-    const freshToday = getTodayIsoInVietnam();
-    setToday(freshToday);
-    setDataset(createMockDashboardData(freshToday));
-    setActiveTab('all');
-    setActiveKpiFilter(null);
-    setSortBy('priority');
-    setWeekStartMonday(getWeekStartMonday(freshToday));
-    setSelectedDate(freshToday);
-    setAgendaScope('selected_day');
-    setDashboardFeedback(null);
-  }, []);
+    void loadSnapshot(hasLoadedOnceRef.current ? 'refresh' : 'initial');
+  }, [loadSnapshot]);
 
   const kpiMetrics = useMemo(
     () => computeKpiMetrics(dataset.tasks, today),
@@ -635,6 +912,11 @@ export function useDashboardState() {
 
   return {
     today,
+    loadStatus,
+    loadError,
+    isRefreshing,
+    actionError,
+    togglingTaskIds,
     allFolders: dataset.folders,
     allTasks: dataset.tasks,
     allEvents: dataset.events,
@@ -664,6 +946,7 @@ export function useDashboardState() {
     createEvent,
     updateEvent,
     dismissDashboardFeedback,
+    dismissActionError,
     handleViewFeedbackTask,
     handleViewFeedbackEvent,
     toggleTaskCompletion,

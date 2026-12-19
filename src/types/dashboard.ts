@@ -19,6 +19,7 @@ export interface Folder {
   dueDate: IsoDateString | null;
   notes: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CreateFolderInput {
@@ -45,6 +46,7 @@ export interface Task {
   completedAt: IsoDateString | null;
   notes: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CreateTaskInput {
@@ -89,8 +91,13 @@ export interface CalendarEvent {
   location: string;
   notes: string;
   createdAt: string;
+  updatedAt?: string;
   folderId: string | null;
 }
+
+export type MutationResult =
+  | { ok: true }
+  | { ok: false; error: string };
 
 export interface CreateEventInput {
   title: string;

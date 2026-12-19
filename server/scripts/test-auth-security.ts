@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import type { Pool, PoolClient, QueryResult } from 'pg';
@@ -559,15 +560,24 @@ async function main(): Promise<void> {
   assert.equal(parseAndValidatePinHash(''), null);
 
   // CLI auth:hash-pin rejects CLI arguments and hashes leading-zero stdin cleanly
-  const cliRejectArgs = spawnSync('npx', ['tsx', 'server/scripts/hash-pin.ts', '004821'], {
-    encoding: 'utf8',
-  });
+  const tsxCliPath = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const cliRejectArgs = spawnSync(
+    process.execPath,
+    [tsxCliPath, 'server/scripts/hash-pin.ts', '004821'],
+    {
+      encoding: 'utf8',
+    },
+  );
   assert.equal(cliRejectArgs.status, 1, 'CLI must reject plaintext PIN in argv');
 
-  const cliPipe = spawnSync('npx', ['tsx', 'server/scripts/hash-pin.ts'], {
-    input: '009876\n',
-    encoding: 'utf8',
-  });
+  const cliPipe = spawnSync(
+    process.execPath,
+    [tsxCliPath, 'server/scripts/hash-pin.ts'],
+    {
+      input: '009876\n',
+      encoding: 'utf8',
+    },
+  );
   assert.equal(cliPipe.status, 0, 'CLI must hash valid leading-zero PIN from stdin');
   const hashLine = cliPipe.stdout
     .split('\n')
@@ -893,7 +903,7 @@ async function main(): Promise<void> {
     const originalExpiresIso = storedSessions[0].expires_at.toISOString();
     const originalLastSeenMs = storedSessions[0].last_seen_at.getTime();
 
-    // Status authenticated & protected route passes requireAuth (reaches 404 since no CRUD in F06.2)
+    // Status authenticated & unknown protected route passes requireAuth and reaches 404
     const statusAuthed = await sendHttp(port, {
       method: 'GET',
       path: '/api/auth/status',
@@ -905,7 +915,7 @@ async function main(): Promise<void> {
 
     const protectedAuthed = await sendHttp(port, {
       method: 'GET',
-      path: '/api/tasks',
+      path: '/api/nonexistent-protected-route',
       headers: { cookie: cookie1 },
     });
     assert.equal(protectedAuthed.status, 404);
