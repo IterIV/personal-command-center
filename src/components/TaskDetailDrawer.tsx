@@ -1,0 +1,517 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Calendar, X } from 'lucide-react';
+import { STATUS_LABEL } from '../selectors/dashboardSelectors';
+import type {
+  FolderSelectOption,
+  IsoDateString,
+  Task,
+  TaskPriority,
+  TaskStatus,
+  UpdateTaskInput,
+} from '../types/dashboard';
+import {
+  formatCreatedAtVietnam,
+  isValidIsoDateString,
+} from '../utils/dateUtils';
+import {
+  getDueDateModeFromValue,
+  resolveDueDateFromDraft,
+  TaskDueDateField,
+  TaskFolderField,
+  TaskPriorityField,
+} from './TaskFormFields';
+import type { DueDateMode } from './TaskFormFields';
+
+interface TaskDetailDrawerProps {
+  task: Task;
+  today: IsoDateString;
+  folderOptions: FolderSelectOption[];
+  validFolderIds: Set<string>;
+  onClose: () => void;
+  onSave: (taskId: string, input: UpdateTaskInput) => boolean;
+}
+
+const STATUS_OPTIONS: TaskStatus[] = ['not_started', 'in_progress', 'done'];
+
+const STATUS_ACTIVE_STYLE: Record<TaskStatus, string> = {
+  not_started: 'border-slate-500 bg-slate-100 text-slate-800 font-semibold',
+  in_progress: 'border-[#2563EB] bg-blue-50/70 text-[#2563EB] font-semibold',
+  done: 'border-emerald-600 bg-emerald-50/70 text-emerald-700 font-semibold',
+};
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function TaskDetailDrawer({
+  task,
+  today,
+  folderOptions,
+  validFolderIds,
+  onClose,
+  onSave,
+}: TaskDetailDrawerProps) {
+  const [title, setTitle] = useState(task.title);
+  const [status, setStatus] = useState<TaskStatus>(task.status);
+  const [dueMode, setDueMode] = useState<DueDateMode>(() =>
+    getDueDateModeFromValue(task.dueDate, today),
+  );
+  const [customDate, setCustomDate] = useState<string>(task.dueDate ?? today);
+  const [priority, setPriority] = useState<TaskPriority>(task.priority);
+  const [folderId, setFolderId] = useState<string>(task.folderId ?? '');
+  const [notes, setNotes] = useState<string>(task.notes);
+
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [dateTouched, setDateTouched] = useState(false);
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isSubmittingRef = useRef(false);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const dueResolution = useMemo(
+    () => resolveDueDateFromDraft(dueMode, customDate, today),
+    [dueMode, customDate, today],
+  );
+
+  const trimmedTitle = title.trim();
+  const normalizedFolderId = folderId === '' ? null : folderId;
+  const normalizedNotes = notes.trim();
+
+  const isTitleValid = trimmedTitle.length > 0;
+  const isDateValid = dueResolution.isValid;
+  const isFolderValid =
+    normalizedFolderId === null || validFolderIds.has(normalizedFolderId);
+  const isFormValid = isTitleValid && isDateValid && isFolderValid;
+
+  const isDirty = useMemo(() => {
+    if (trimmedTitle !== task.title) {
+      return true;
+    }
+    if (status !== task.status) {
+      return true;
+    }
+    if (dueMode === 'custom' && !dueResolution.isValid) {
+      return true;
+    }
+    if (dueResolution.dueDate !== task.dueDate) {
+      return true;
+    }
+    if (priority !== task.priority) {
+      return true;
+    }
+    if (normalizedFolderId !== task.folderId) {
+      return true;
+    }
+    if (normalizedNotes !== task.notes) {
+      return true;
+    }
+    return false;
+  }, [
+    trimmedTitle,
+    task.title,
+    status,
+    task.status,
+    dueMode,
+    dueResolution,
+    task.dueDate,
+    priority,
+    task.priority,
+    normalizedFolderId,
+    task.folderId,
+    normalizedNotes,
+    task.notes,
+  ]);
+
+  const titleError =
+    !isTitleValid && (titleTouched || title !== task.title)
+      ? 'Vui lòng nhập tên công việc.'
+      : null;
+
+  const dateError =
+    dueMode === 'custom' && !isDateValid && (dateTouched || customDate !== (task.dueDate ?? today))
+      ? 'Vui lòng chọn ngày hợp lệ (định dạng YYYY-MM-DD).'
+      : null;
+
+  const folderError = !isFolderValid ? 'Hồ sơ được chọn không tồn tại.' : null;
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      setShowUnsavedConfirm(true);
+      return;
+    }
+    onClose();
+  }, [isDirty, onClose]);
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showUnsavedConfirm) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      continueEditButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [showUnsavedConfirm]);
+
+  useEffect(() => {
+    const getActiveTrapContainer = (): HTMLElement | null =>
+      showUnsavedConfirm ? confirmDialogRef.current : drawerRef.current;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (showUnsavedConfirm) {
+          setShowUnsavedConfirm(false);
+          window.requestAnimationFrame(() => {
+            titleInputRef.current?.focus();
+          });
+        } else {
+          requestClose();
+        }
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const container = getActiveTrapContainer();
+        if (!container) {
+          return;
+        }
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (!active || !container.contains(active)) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+
+        if (event.shiftKey) {
+          if (active === first) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      const container = getActiveTrapContainer();
+      if (!container) {
+        return;
+      }
+      const target = event.target as Node | null;
+      if (target && !container.contains(target)) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        focusables[0]?.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn);
+    };
+  }, [showUnsavedConfirm, requestClose]);
+
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (isSubmittingRef.current) {
+      return;
+    }
+
+    setTitleTouched(true);
+    setDateTouched(true);
+
+    if (!isDirty || !isFormValid) {
+      if (!isTitleValid) {
+        titleInputRef.current?.focus();
+      }
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    const saved = onSave(task.id, {
+      title: trimmedTitle,
+      status,
+      dueDate: dueResolution.dueDate,
+      priority,
+      folderId: normalizedFolderId,
+      notes: normalizedNotes,
+    });
+
+    if (!saved) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/35 flex justify-end overflow-hidden"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          requestClose();
+        }
+      }}
+    >
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="task-detail-drawer-title"
+        className="relative w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden"
+      >
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+          <h2
+            id="task-detail-drawer-title"
+            className="text-[16px] font-semibold text-slate-900 tracking-tight"
+          >
+            Chi tiết công việc
+          </h2>
+
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label="Đóng chi tiết công việc"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleFormSubmit}
+          noValidate
+          className="flex flex-col flex-1 min-h-0"
+        >
+          <div className="px-4 sm:px-5 py-4 space-y-4 overflow-y-auto flex-1">
+            <div>
+              <label
+                htmlFor="detail-task-title"
+                className="block text-[13px] font-semibold text-slate-800"
+              >
+                Tên công việc <span className="text-red-600">*</span>
+              </label>
+              <input
+                ref={titleInputRef}
+                id="detail-task-title"
+                name="title"
+                type="text"
+                value={title}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  setTitleTouched(true);
+                }}
+                autoComplete="off"
+                aria-required="true"
+                aria-invalid={titleError !== null}
+                aria-describedby={
+                  titleError !== null ? 'detail-task-title-error' : undefined
+                }
+                className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-white transition-colors focus:outline-none focus:ring-2 ${
+                  titleError !== null
+                    ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+                    : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
+                }`}
+              />
+              {titleError !== null && (
+                <p
+                  id="detail-task-title-error"
+                  role="alert"
+                  className="mt-1.5 text-[12px] font-medium text-red-600"
+                >
+                  {titleError}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <span className="block text-[13px] font-semibold text-slate-800">
+                Trạng thái
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Trạng thái thực hiện"
+                className="mt-1.5 grid grid-cols-3 gap-2"
+              >
+                {STATUS_OPTIONS.map((item) => {
+                  const isSelected = status === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => setStatus(item)}
+                      className={`min-h-[44px] px-2 rounded-xl border text-[12.5px] whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        isSelected
+                          ? STATUS_ACTIVE_STYLE[item]
+                          : 'border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
+                      }`}
+                    >
+                      {STATUS_LABEL[item]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <TaskDueDateField
+              idPrefix="detail-task"
+              dueMode={dueMode}
+              customDate={customDate}
+              dateError={dateError}
+              onChangeDueMode={(nextMode) => {
+                setDueMode(nextMode);
+                if (nextMode === 'custom' && !isValidIsoDateString(customDate)) {
+                  setCustomDate(today);
+                }
+              }}
+              onChangeCustomDate={(val) => {
+                setCustomDate(val);
+                setDateTouched(true);
+              }}
+            />
+
+            <TaskPriorityField
+              priority={priority}
+              onChangePriority={setPriority}
+            />
+
+            <TaskFolderField
+              id="detail-task-folder"
+              folderId={folderId}
+              folderOptions={folderOptions}
+              error={folderError}
+              onChangeFolderId={setFolderId}
+            />
+
+            <div>
+              <label
+                htmlFor="detail-task-notes"
+                className="block text-[13px] font-semibold text-slate-800"
+              >
+                Ghi chú
+              </label>
+              <textarea
+                id="detail-task-notes"
+                name="notes"
+                rows={3}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                placeholder="Thêm ghi chú công việc (không bắt buộc)"
+                className="mt-1.5 w-full min-h-[80px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[12.5px]">
+              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                <span>Ngày tạo</span>
+              </span>
+              <span
+                data-testid="detail-task-created-at"
+                className="font-medium text-slate-700 tabular-nums"
+              >
+                {formatCreatedAtVietnam(task.createdAt)}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={requestClose}
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={!isDirty || !isFormValid || isSubmitting}
+              className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Lưu thay đổi
+            </button>
+          </div>
+        </form>
+
+        {showUnsavedConfirm && (
+          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+            <div
+              ref={confirmDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="unsaved-confirm-title"
+              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+            >
+              <h3
+                id="unsaved-confirm-title"
+                className="text-[15px] font-semibold text-slate-900"
+              >
+                Bạn có thay đổi chưa được lưu.
+              </h3>
+              <p className="mt-1.5 text-[13px] text-slate-500 leading-relaxed">
+                Nếu rời khỏi ngay bây giờ, các chỉnh sửa trong biểu mẫu này sẽ không được lưu.
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  ref={continueEditButtonRef}
+                  type="button"
+                  onClick={() => {
+                    setShowUnsavedConfirm(false);
+                    window.requestAnimationFrame(() => {
+                      titleInputRef.current?.focus();
+                    });
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  Tiếp tục chỉnh sửa
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                >
+                  Bỏ thay đổi
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

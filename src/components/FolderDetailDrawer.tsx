@@ -1,0 +1,878 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  FolderPlus,
+  Pencil,
+  Plus,
+  X,
+} from 'lucide-react';
+import { getDirectTasksForFolder } from '../selectors/dashboardSelectors';
+import type {
+  Folder,
+  FolderProgress,
+  IsoDateString,
+  Task,
+  UpdateFolderInput,
+} from '../types/dashboard';
+import {
+  formatCreatedAtVietnam,
+  formatShortDayMonth,
+  isValidIsoDateString,
+} from '../utils/dateUtils';
+import {
+  getDueDateModeFromValue,
+  resolveDueDateFromDraft,
+  TaskDueDateField,
+} from './TaskFormFields';
+import type { DueDateMode } from './TaskFormFields';
+import { TaskRow } from './TaskRow';
+
+interface FolderDetailDrawerProps {
+  folderProgress: FolderProgress;
+  parentFolder: Folder | null;
+  allTasks: Task[];
+  folderLabelMap: Record<string, string>;
+  today: IsoDateString;
+  expandedChildIds: string[];
+  isSuspended: boolean;
+  onToggleExpandChild: (childFolderId: string) => void;
+  onNavigateToFolder: (folderId: string) => void;
+  onOpenCreateTaskInFolder: (folderId: string) => void;
+  onOpenCreateChildFolder: (parentFolderId: string) => void;
+  onToggleTaskComplete: (taskId: string) => void;
+  onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
+  onSaveFolder: (folderId: string, input: UpdateFolderInput) => boolean;
+  onClose: () => void;
+}
+
+type PendingDiscardAction =
+  | { type: 'close' }
+  | { type: 'cancel_edit' }
+  | { type: 'navigate'; targetFolderId: string };
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function FolderDetailDrawer({
+  folderProgress,
+  parentFolder,
+  allTasks,
+  folderLabelMap,
+  today,
+  expandedChildIds,
+  isSuspended,
+  onToggleExpandChild,
+  onNavigateToFolder,
+  onOpenCreateTaskInFolder,
+  onOpenCreateChildFolder,
+  onToggleTaskComplete,
+  onSelectTask,
+  onSaveFolder,
+  onClose,
+}: FolderDetailDrawerProps) {
+  const { folder, completedCount, totalCount, overdueCount, percentage, children } =
+    folderProgress;
+  const isRootFolder = folder.parentId === null;
+  const isComplete = totalCount > 0 && completedCount === totalCount;
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [name, setName] = useState(folder.name);
+  const [dueMode, setDueMode] = useState<DueDateMode>(() =>
+    getDueDateModeFromValue(folder.dueDate, today),
+  );
+  const [customDate, setCustomDate] = useState<string>(folder.dueDate ?? today);
+  const [notes, setNotes] = useState(folder.notes);
+
+  const [nameTouched, setNameTouched] = useState(false);
+  const [dateTouched, setDateTouched] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingAction, setPendingAction] =
+    useState<PendingDiscardAction | null>(null);
+
+  const isSubmittingRef = useRef(false);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const directTasks = useMemo(
+    () => getDirectTasksForFolder(allTasks, folder.id),
+    [allTasks, folder.id],
+  );
+
+  const dueResolution = useMemo(
+    () => resolveDueDateFromDraft(dueMode, customDate, today),
+    [dueMode, customDate, today],
+  );
+
+  const trimmedName = name.trim();
+  const normalizedNotes = notes.trim();
+  const isNameValid = trimmedName.length > 0;
+  const isDateValid = dueResolution.isValid;
+  const isFormValid = isNameValid && isDateValid;
+
+  const isDirty = useMemo(() => {
+    if (!isEditing) {
+      return false;
+    }
+    if (trimmedName !== folder.name) {
+      return true;
+    }
+    if (dueMode === 'custom' && !dueResolution.isValid) {
+      return true;
+    }
+    if (dueResolution.dueDate !== folder.dueDate) {
+      return true;
+    }
+    if (normalizedNotes !== folder.notes) {
+      return true;
+    }
+    return false;
+  }, [
+    isEditing,
+    trimmedName,
+    folder.name,
+    dueMode,
+    dueResolution,
+    folder.dueDate,
+    normalizedNotes,
+    folder.notes,
+  ]);
+
+  const nameError =
+    !isNameValid && (nameTouched || name !== folder.name)
+      ? 'Vui lòng nhập tên hồ sơ.'
+      : null;
+
+  const dateError =
+    dueMode === 'custom' &&
+    !isDateValid &&
+    (dateTouched || customDate !== (folder.dueDate ?? today))
+      ? 'Vui lòng chọn ngày hợp lệ (định dạng YYYY-MM-DD).'
+      : null;
+
+  const resetDraftFromFolder = useCallback(() => {
+    setName(folder.name);
+    setDueMode(getDueDateModeFromValue(folder.dueDate, today));
+    setCustomDate(folder.dueDate ?? today);
+    setNotes(folder.notes);
+    setNameTouched(false);
+    setDateTouched(false);
+    setIsSubmitting(false);
+    isSubmittingRef.current = false;
+  }, [folder.name, folder.dueDate, folder.notes, today]);
+
+  const startEditing = () => {
+    resetDraftFromFolder();
+    setIsEditing(true);
+    window.requestAnimationFrame(() => {
+      nameInputRef.current?.focus();
+    });
+  };
+
+  const executeDiscardAction = useCallback(
+    (action: PendingDiscardAction) => {
+      setPendingAction(null);
+      if (action.type === 'close') {
+        onClose();
+      } else if (action.type === 'cancel_edit') {
+        resetDraftFromFolder();
+        setIsEditing(false);
+        window.requestAnimationFrame(() => {
+          closeButtonRef.current?.focus();
+        });
+      } else if (action.type === 'navigate') {
+        setIsEditing(false);
+        onNavigateToFolder(action.targetFolderId);
+      }
+    },
+    [onClose, resetDraftFromFolder, onNavigateToFolder],
+  );
+
+  const requestAction = useCallback(
+    (action: PendingDiscardAction) => {
+      if (isDirty) {
+        setPendingAction(action);
+        return;
+      }
+      executeDiscardAction(action);
+    },
+    [isDirty, executeDiscardAction],
+  );
+
+  useEffect(() => {
+    if (isSuspended) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      if (drawerRef.current && !drawerRef.current.contains(document.activeElement)) {
+        closeButtonRef.current?.focus();
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [isSuspended, folder.id]);
+
+  useEffect(() => {
+    if (pendingAction === null) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      continueEditButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [pendingAction]);
+
+  useEffect(() => {
+    if (isSuspended) {
+      return;
+    }
+
+    const getTrapContainer = (): HTMLElement | null =>
+      pendingAction !== null ? confirmDialogRef.current : drawerRef.current;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (pendingAction !== null) {
+          setPendingAction(null);
+          window.requestAnimationFrame(() => {
+            nameInputRef.current?.focus();
+          });
+        } else {
+          requestAction({ type: 'close' });
+        }
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const container = getTrapContainer();
+        if (!container) {
+          return;
+        }
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (!active || !container.contains(active)) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+
+        if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      const container = getTrapContainer();
+      if (!container) {
+        return;
+      }
+      const target = event.target as Node | null;
+      if (target && !container.contains(target)) {
+        const first = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        first?.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn);
+    };
+  }, [isSuspended, pendingAction, requestAction]);
+
+  const handleEditSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (isSubmittingRef.current) {
+      return;
+    }
+
+    setNameTouched(true);
+    setDateTouched(true);
+
+    if (!isDirty || !isFormValid) {
+      if (!isNameValid) {
+        nameInputRef.current?.focus();
+      }
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    const saved = onSaveFolder(folder.id, {
+      name: trimmedName,
+      dueDate: dueResolution.dueDate,
+      notes: normalizedNotes,
+    });
+
+    if (saved) {
+      setIsEditing(false);
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      window.requestAnimationFrame(() => {
+        closeButtonRef.current?.focus();
+      });
+    } else {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 bg-slate-900/35 flex justify-end overflow-hidden"
+      onMouseDown={(event) => {
+        if (!isSuspended && event.target === event.currentTarget) {
+          requestAction({ type: 'close' });
+        }
+      }}
+    >
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="folder-detail-drawer-title"
+        className="relative w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden"
+      >
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 shrink-0">
+          {parentFolder !== null && (
+            <button
+              type="button"
+              onClick={() =>
+                requestAction({
+                  type: 'navigate',
+                  targetFolderId: parentFolder.id,
+                })
+              }
+              className="inline-flex items-center gap-1.5 min-h-[44px] -ml-2 -mt-1 px-2 rounded-lg text-[12.5px] font-semibold text-[#2563EB] hover:bg-blue-50/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Quay lại: {parentFolder.name}</span>
+            </button>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
+              </p>
+              <h2
+                id="folder-detail-drawer-title"
+                className="text-[16px] font-semibold text-slate-900 tracking-tight truncate"
+              >
+                Chi tiết hồ sơ
+              </h2>
+            </div>
+
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={() => requestAction({ type: 'close' })}
+              aria-label="Đóng chi tiết hồ sơ"
+              className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 shrink-0"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
+          {isEditing ? (
+            <form
+              id="folder-edit-form"
+              onSubmit={handleEditSubmit}
+              noValidate
+              className="space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="edit-folder-name"
+                  className="block text-[13px] font-semibold text-slate-800"
+                >
+                  Tên hồ sơ <span className="text-red-600">*</span>
+                </label>
+                <input
+                  ref={nameInputRef}
+                  id="edit-folder-name"
+                  name="name"
+                  type="text"
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setNameTouched(true);
+                  }}
+                  autoComplete="off"
+                  aria-required="true"
+                  aria-invalid={nameError !== null}
+                  aria-describedby={
+                    nameError !== null ? 'edit-folder-name-error' : undefined
+                  }
+                  className={`mt-1.5 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-[14.5px] text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+                    nameError !== null
+                      ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
+                      : 'border-slate-200 focus:border-[#2563EB] focus:ring-blue-600/20'
+                  }`}
+                />
+                {nameError !== null && (
+                  <p
+                    id="edit-folder-name-error"
+                    role="alert"
+                    className="mt-1.5 text-[12px] font-medium text-red-600"
+                  >
+                    {nameError}
+                  </p>
+                )}
+              </div>
+
+              <TaskDueDateField
+                idPrefix="edit-folder"
+                dueMode={dueMode}
+                customDate={customDate}
+                dateError={dateError}
+                onChangeDueMode={(nextMode) => {
+                  setDueMode(nextMode);
+                  if (nextMode === 'custom' && !isValidIsoDateString(customDate)) {
+                    setCustomDate(today);
+                  }
+                }}
+                onChangeCustomDate={(val) => {
+                  setCustomDate(val);
+                  setDateTouched(true);
+                }}
+              />
+
+              <div>
+                <label
+                  htmlFor="edit-folder-notes"
+                  className="block text-[13px] font-semibold text-slate-800"
+                >
+                  Ghi chú
+                </label>
+                <textarea
+                  id="edit-folder-notes"
+                  name="notes"
+                  rows={3}
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Thêm ghi chú hồ sơ (không bắt buộc)"
+                  className="mt-1.5 w-full min-h-[80px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 resize-y focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[12.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Phân cấp hồ sơ</span>
+                  <span className="font-medium text-slate-700">
+                    {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
+                  </span>
+                </div>
+                {parentFolder !== null && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Hồ sơ cấp trên</span>
+                    <span className="font-medium text-slate-700 truncate">
+                      {parentFolder.name}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Ngày tạo</span>
+                  <span className="font-medium text-slate-700 tabular-nums">
+                    {formatCreatedAtVietnam(folder.createdAt)}
+                  </span>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <>
+              {/* Overview section */}
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-[18px] font-bold text-slate-900 leading-snug">
+                    {folder.name}
+                  </h3>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
+                    {parentFolder !== null && (
+                      <>
+                        <span>
+                          Thuộc:{' '}
+                          <span className="font-medium text-slate-700">
+                            {parentFolder.name}
+                          </span>
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                      </>
+                    )}
+                    <span className="tabular-nums">
+                      {folder.dueDate !== null
+                        ? `Hạn ${formatShortDayMonth(folder.dueDate)}`
+                        : 'Không thời hạn'}
+                    </span>
+                    <span className="text-slate-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span data-testid="folder-detail-created-at">
+                        Tạo {formatCreatedAtVietnam(folder.createdAt)}
+                      </span>
+                    </span>
+                  </div>
+                  {folder.notes.length > 0 && (
+                    <p className="mt-2 text-[13px] text-slate-600 leading-relaxed">
+                      {folder.notes}
+                    </p>
+                  )}
+                </div>
+
+                {/* Progress summary */}
+                <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/75 space-y-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[12.5px] font-medium text-slate-600">
+                      Tiến độ hoàn thành
+                    </span>
+                    <span
+                      className={`text-[15px] font-bold tabular-nums ${
+                        isComplete ? 'text-emerald-600' : 'text-slate-900'
+                      }`}
+                    >
+                      {percentage}%
+                    </span>
+                  </div>
+
+                  <div
+                    role="progressbar"
+                    aria-valuenow={percentage}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`Tiến độ hồ sơ ${folder.name}: ${percentage}%`}
+                    className="h-2 w-full rounded-full bg-slate-200/80 overflow-hidden"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-200 ${
+                        isComplete ? 'bg-emerald-600' : 'bg-[#2563EB]'
+                      }`}
+                      style={{ width: `${percentage}%` }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-[12px] tabular-nums">
+                    <div>
+                      <span className="text-slate-500 block">Tổng số</span>
+                      <span className="text-[15px] font-bold text-slate-900">
+                        {totalCount}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Hoàn thành</span>
+                      <span className="text-[15px] font-bold text-emerald-600">
+                        {completedCount}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Quá hạn</span>
+                      <span
+                        className={`text-[15px] font-bold ${
+                          overdueCount > 0 ? 'text-red-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {overdueCount}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick actions */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateTaskInFolder(folder.id)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                    <span>Công việc</span>
+                  </button>
+
+                  {isRootFolder && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateChildFolder(folder.id)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    >
+                      <FolderPlus className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                      <span>Hồ sơ con</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={startEditing}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    <span>Chỉnh sửa</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Child folders section (only for root folders) */}
+              {isRootFolder && (
+                <section aria-label="Danh sách hồ sơ con" className="pt-3 border-t border-slate-100">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h4 className="text-[14px] font-semibold text-slate-900">
+                      Hồ sơ con
+                    </h4>
+                    <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                      {children.length} hồ sơ
+                    </span>
+                  </div>
+
+                  {children.length === 0 ? (
+                    <p className="mt-2.5 text-[13px] text-slate-400">
+                      Chưa có hồ sơ con nào trong hồ sơ này.
+                    </p>
+                  ) : (
+                    <div className="mt-2.5 space-y-3">
+                      {children.map((childNode) => {
+                        const isExpanded = expandedChildIds.includes(
+                          childNode.folder.id,
+                        );
+                        const childTasks = isExpanded
+                          ? getDirectTasksForFolder(allTasks, childNode.folder.id)
+                          : [];
+                        const childComplete =
+                          childNode.totalCount > 0 &&
+                          childNode.completedCount === childNode.totalCount;
+
+                        return (
+                          <div
+                            key={childNode.folder.id}
+                            className="p-3 rounded-xl border border-slate-200/80 bg-white"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  requestAction({
+                                    type: 'navigate',
+                                    targetFolderId: childNode.folder.id,
+                                  })
+                                }
+                                aria-label={`Mở chi tiết hồ sơ con: ${childNode.folder.name}`}
+                                className="flex-1 min-w-0 min-h-[44px] -my-2 py-2 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                              >
+                                <span className="block text-[13.5px] font-semibold text-slate-900 truncate hover:text-[#2563EB] transition-colors">
+                                  {childNode.folder.name}
+                                </span>
+                                <span className="block text-[11.5px] text-slate-400 tabular-nums mt-0.5">
+                                  {childNode.folder.dueDate !== null
+                                    ? `Hạn ${formatShortDayMonth(childNode.folder.dueDate)}`
+                                    : 'Không thời hạn'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleExpandChild(childNode.folder.id)
+                                }
+                                aria-expanded={isExpanded}
+                                aria-label={
+                                  isExpanded
+                                    ? `Thu gọn công việc của ${childNode.folder.name}`
+                                    : `Mở rộng công việc của ${childNode.folder.name}`
+                                }
+                                className="inline-flex items-center gap-1 min-h-[44px] px-2 -mr-1.5 rounded-lg text-[12px] font-medium text-slate-600 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                              >
+                                <span>{isExpanded ? 'Thu gọn' : 'Công việc'}</span>
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-200 ${
+                                  childComplete ? 'bg-emerald-600' : 'bg-[#2563EB]'
+                                }`}
+                                style={{ width: `${childNode.percentage}%` }}
+                              />
+                            </div>
+
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] tabular-nums">
+                              <span className="text-slate-500">
+                                {childNode.completedCount}/{childNode.totalCount} hoàn thành
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  childComplete ? 'text-emerald-600' : 'text-slate-700'
+                                }`}
+                              >
+                                {childNode.percentage}%
+                              </span>
+                            </div>
+
+                            {isExpanded && (
+                              <div className="mt-2.5 pt-2 border-t border-slate-100">
+                                {childTasks.length === 0 ? (
+                                  <p className="py-1.5 text-[12.5px] text-slate-400">
+                                    Hồ sơ con chưa có công việc nào.
+                                  </p>
+                                ) : (
+                                  <ul className="divide-y divide-slate-100">
+                                    {childTasks.map((childTask) => (
+                                      <TaskRow
+                                        key={childTask.id}
+                                        task={childTask}
+                                        folderLabel={childNode.folder.name}
+                                        today={today}
+                                        onToggleComplete={onToggleTaskComplete}
+                                        onSelectTask={onSelectTask}
+                                      />
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Direct tasks section */}
+              <section
+                aria-label="Công việc trực thuộc"
+                className="pt-3 border-t border-slate-100"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="text-[14px] font-semibold text-slate-900">
+                    Công việc trực thuộc
+                  </h4>
+                  <span className="text-[12px] font-medium text-slate-400 tabular-nums">
+                    {directTasks.length} mục
+                  </span>
+                </div>
+
+                {directTasks.length === 0 ? (
+                  <p className="mt-2.5 text-[13px] text-slate-400">
+                    Chưa có công việc trực thuộc hồ sơ này.
+                  </p>
+                ) : (
+                  <ul className="mt-2 divide-y divide-slate-100">
+                    {directTasks.map((directTask) => (
+                      <TaskRow
+                        key={directTask.id}
+                        task={directTask}
+                        folderLabel={folderLabelMap[folder.id] ?? folder.name}
+                        today={today}
+                        onToggleComplete={onToggleTaskComplete}
+                        onSelectTask={onSelectTask}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+
+        {isEditing && (
+          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => requestAction({ type: 'cancel_edit' })}
+              className="min-h-[44px] min-w-[84px] px-4 rounded-xl border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="folder-edit-form"
+              disabled={!isDirty || !isFormValid || isSubmitting}
+              className="min-h-[44px] min-w-[136px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Lưu thay đổi
+            </button>
+          </div>
+        )}
+
+        {pendingAction !== null && (
+          <div className="absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4">
+            <div
+              ref={confirmDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="folder-unsaved-confirm-title"
+              className="w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5"
+            >
+              <h3
+                id="folder-unsaved-confirm-title"
+                className="text-[15px] font-semibold text-slate-900"
+              >
+                Bạn có thay đổi chưa được lưu.
+              </h3>
+              <p className="mt-1.5 text-[13px] text-slate-500 leading-relaxed">
+                Nếu rời khỏi ngay bây giờ, các chỉnh sửa hồ sơ này sẽ không được lưu.
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  ref={continueEditButtonRef}
+                  type="button"
+                  onClick={() => {
+                    setPendingAction(null);
+                    window.requestAnimationFrame(() => {
+                      nameInputRef.current?.focus();
+                    });
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  Tiếp tục chỉnh sửa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeDiscardAction(pendingAction)}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                >
+                  Bỏ thay đổi
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
