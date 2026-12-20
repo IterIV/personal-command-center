@@ -9,6 +9,7 @@ import type {
   MutationResult,
 } from '../types/dashboard';
 import {
+  computeDefaultEndTimeSameDay,
   isEndTimeAfterStartTime,
   isValidIsoDateString,
   isValidTime24h,
@@ -31,6 +32,9 @@ interface QuickEventModalProps {
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const MIDNIGHT_OVERFLOW_MESSAGE =
+  'Giờ kết thúc mặc định (60 phút) vượt sang ngày hôm sau. Vui lòng chọn giờ kết thúc trong cùng ngày hoặc điều chỉnh giờ bắt đầu.';
 
 export function QuickEventModal({
   today,
@@ -261,6 +265,13 @@ export function QuickEventModal({
 
     if (isAllDay) {
       setTimeError(null);
+    } else if (
+      isValidTime24h(startTime) &&
+      endTime === '' &&
+      computeDefaultEndTimeSameDay(startTime).status === 'overflow'
+    ) {
+      setTimeError(MIDNIGHT_OVERFLOW_MESSAGE);
+      hasError = true;
     } else if (!isValidTime24h(startTime) || !isValidTime24h(endTime)) {
       setTimeError('Vui lòng nhập giờ hợp lệ theo định dạng 24 giờ (HH:mm).');
       hasError = true;
@@ -427,10 +438,39 @@ export function QuickEventModal({
               }}
               onChangeStartTime={(val) => {
                 setStartTime(val);
-                setTimeError(null);
+                if (isAllDay) {
+                  return;
+                }
+                const defaultEnd = computeDefaultEndTimeSameDay(val);
+                if (defaultEnd.status === 'ok') {
+                  setEndTime(defaultEnd.endTime);
+                  setTimeError(null);
+                } else if (defaultEnd.status === 'overflow') {
+                  setEndTime('');
+                  setTimeError(MIDNIGHT_OVERFLOW_MESSAGE);
+                } else {
+                  setTimeError(null);
+                }
               }}
               onChangeEndTime={(val) => {
                 setEndTime(val);
+                if (isAllDay) {
+                  return;
+                }
+                if (val === '') {
+                  setTimeError(null);
+                  return;
+                }
+                if (
+                  isValidTime24h(startTime) &&
+                  isValidTime24h(val) &&
+                  !isEndTimeAfterStartTime(startTime, val)
+                ) {
+                  setTimeError(
+                    'Giờ kết thúc phải sau giờ bắt đầu trong cùng một ngày.',
+                  );
+                  return;
+                }
                 setTimeError(null);
               }}
             />

@@ -1,5 +1,5 @@
 import { Calendar, Clock, Hourglass, Lock, Sun } from 'lucide-react';
-import { formatDurationVietnamese } from '../utils/dateUtils';
+import { formatDurationVietnamese, isValidTime24h } from '../utils/dateUtils';
 
 interface EventDateTimeInputCardProps {
   idPrefix: string;
@@ -43,6 +43,10 @@ export function EventDateTimeInputCard({
   const controlsDisabled = disabled || isTimeLocked;
   const timeInputsDisabled = controlsDisabled || isAllDay;
   const derivedDuration = formatDurationVietnamese(startTime, endTime);
+  const invalidDurationFallback =
+    !isValidTime24h(startTime) || !isValidTime24h(endTime)
+      ? 'Cần điều chỉnh thời gian'
+      : 'Giờ kết thúc phải sau giờ bắt đầu';
 
   const allDayId = `${idPrefix}-all-day`;
   const dateId = `${idPrefix}-date`;
@@ -239,7 +243,7 @@ export function EventDateTimeInputCard({
                   derivedDuration !== null ? 'text-slate-800' : 'text-red-600'
                 }`}
               >
-                {derivedDuration ?? 'Giờ kết thúc phải sau giờ bắt đầu'}
+                {derivedDuration ?? invalidDurationFallback}
               </span>
             </div>
           </div>

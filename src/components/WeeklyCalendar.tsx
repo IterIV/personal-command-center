@@ -91,9 +91,7 @@ export function WeeklyCalendar({
 
           const stateClasses = day.isSelected
             ? 'border-[#2563EB] bg-blue-50/60'
-            : day.isToday
-              ? 'border-blue-300 bg-white'
-              : 'border-slate-200/80 bg-white hover:border-slate-300';
+            : 'border-slate-200/80 bg-white hover:border-slate-300';
 
           return (
             <button
@@ -109,19 +107,20 @@ export function WeeklyCalendar({
             >
               <span
                 className={`text-[11px] font-medium leading-none ${
-                  day.isSelected || day.isToday
-                    ? 'text-[#2563EB]'
-                    : 'text-slate-400'
+                  day.isSelected ? 'text-[#2563EB]' : 'text-slate-400'
                 }`}
               >
                 {day.dayShortLabel}
               </span>
 
               <span
-                className={`text-[14px] font-semibold leading-none tabular-nums ${
-                  day.isSelected || day.isToday
-                    ? 'text-[#2563EB]'
-                    : 'text-slate-800'
+                data-today-indicator={day.isToday ? 'true' : undefined}
+                className={`relative inline-flex items-center justify-center text-[14px] leading-none tabular-nums ${
+                  day.isToday
+                    ? "font-bold text-[#2563EB] after:content-[''] after:absolute after:left-1/2 after:-translate-x-1/2 after:-bottom-[5px] after:w-[14px] after:h-[3px] after:rounded-full after:bg-[#2563EB] after:pointer-events-none"
+                    : day.isSelected
+                      ? 'font-semibold text-[#2563EB]'
+                      : 'font-semibold text-slate-800'
                 }`}
               >
                 {day.dayNumber}

@@ -140,6 +140,33 @@ export function parseTimeToMinutes(value: string): number | null {
   return Number(hoursStr) * 60 + Number(minutesStr);
 }
 
+export const DEFAULT_EVENT_DURATION_MINUTES = 60;
+
+export type DefaultEndTimeResult =
+  | { status: 'ok'; endTime: string }
+  | { status: 'overflow' }
+  | { status: 'invalid' };
+
+export function computeDefaultEndTimeSameDay(
+  startTime: string,
+  durationMinutes: number = DEFAULT_EVENT_DURATION_MINUTES,
+): DefaultEndTimeResult {
+  const startMinutes = parseTimeToMinutes(startTime);
+  if (startMinutes === null) {
+    return { status: 'invalid' };
+  }
+  const totalEndMinutes = startMinutes + durationMinutes;
+  if (totalEndMinutes >= 24 * 60) {
+    return { status: 'overflow' };
+  }
+  const hours = String(Math.floor(totalEndMinutes / 60)).padStart(2, '0');
+  const minutes = String(totalEndMinutes % 60).padStart(2, '0');
+  return {
+    status: 'ok',
+    endTime: `${hours}:${minutes}`,
+  };
+}
+
 export function isEndTimeAfterStartTime(
   startTime: string,
   endTime: string,

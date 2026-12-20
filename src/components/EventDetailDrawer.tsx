@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import {
-  Calendar,
   CheckCircle2,
   FolderClosed,
   Lock,
   MapPin,
+  NotebookPen,
   Pencil,
   RotateCcw,
   X,
@@ -19,8 +19,8 @@ import type {
   UpdateEventInput,
 } from '../types/dashboard';
 import {
-  formatCreatedAtVietnam,
   formatDurationVietnamese,
+  formatShortDayMonth,
   getCalendarTileParts,
   isEndTimeAfterStartTime,
   isValidIsoDateString,
@@ -504,6 +504,8 @@ export function EventDetailDrawer({
           : 'Chưa cập nhật';
 
   const calendarTile = getCalendarTileParts(eventItem.date);
+  const eventYear = eventItem.date.slice(0, 4);
+  const eventDayMonth = formatShortDayMonth(eventItem.date);
   const derivedDuration = eventItem.isAllDay
     ? null
     : formatDurationVietnamese(eventItem.startTime, eventItem.endTime);
@@ -706,22 +708,6 @@ export function EventDetailDrawer({
                   className="mt-1.5 w-full min-w-0 min-h-[84px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] text-slate-900 placeholder:text-slate-500 resize-y disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
                 />
               </div>
-
-              <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[13px] leading-[1.5]">
-                <span className="inline-flex items-center gap-1.5 text-slate-600">
-                  <Calendar
-                    className="w-3.5 h-3.5 text-slate-500"
-                    aria-hidden="true"
-                  />
-                  <span>Ngày tạo</span>
-                </span>
-                <span
-                  data-testid="detail-event-created-at"
-                  className="font-medium text-slate-700 tabular-nums"
-                >
-                  {formatCreatedAtVietnam(eventItem.createdAt)}
-                </span>
-              </div>
             </fieldset>
 
             <div
@@ -762,64 +748,61 @@ export function EventDetailDrawer({
                 </div>
               )}
 
-              <div className="flex items-start justify-between gap-3">
-                <h3
-                  className={`flex-1 min-w-0 text-[24px] font-semibold leading-[1.3] break-words ${
-                    isCompleted ? 'text-slate-600' : 'text-slate-900'
-                  }`}
-                >
-                  {eventItem.title}
-                </h3>
-                <span
-                  data-testid="detail-event-status-badge"
-                  className={`shrink-0 whitespace-nowrap inline-flex items-center px-2.5 py-1 mt-0.5 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${EVENT_STATUS_BADGE_STYLE[eventItem.status]}`}
-                >
-                  {EVENT_STATUS_LABEL[eventItem.status]}
-                </span>
-              </div>
-
-              {/* DC-01..DC-08: Calendar Tile (left) + Schedule Information (right) */}
+              {/* Two-column overview: date block (left) + time, badges, title, duration (right) */}
               <div
                 data-testid="detail-event-datetime-card"
-                className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-4 min-h-[112px]"
+                className="flex items-start gap-4 min-w-0"
               >
                 <div
                   data-testid="detail-event-calendar-tile"
-                  className="w-[82px] shrink-0 rounded-xl overflow-hidden border border-blue-200/90 text-center self-stretch flex flex-col"
+                  className="min-w-[88px] shrink-0 rounded-xl bg-blue-50/80 border border-blue-200/75 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5"
                 >
-                  <div className="bg-[#2563EB] px-2 py-1 text-[11px] font-semibold leading-[1.4] uppercase tracking-wide text-white whitespace-nowrap">
-                    {calendarTile.monthLabel}
-                  </div>
-                  <div className="bg-blue-50 px-2 py-2 flex-1 flex flex-col items-center justify-center gap-0.5">
-                    <span className="text-[32px] font-bold leading-none tabular-nums text-[#1D4ED8]">
-                      {calendarTile.dayNumber}
-                    </span>
-                    <span className="text-[12px] font-medium leading-[1.4] text-slate-700 whitespace-nowrap">
-                      {calendarTile.weekdayLabel}
-                    </span>
-                  </div>
+                  <span className="text-[12px] font-medium leading-[1.3] text-slate-600 tabular-nums">
+                    {eventYear}
+                  </span>
+                  <span className="text-[22px] font-bold leading-[1.2] tracking-tight tabular-nums text-[#2563EB]">
+                    {eventDayMonth}
+                  </span>
+                  <span className="text-[12px] font-medium leading-[1.35] text-slate-600 whitespace-nowrap">
+                    {calendarTile.weekdayLabel}
+                  </span>
                 </div>
 
-                <div className="flex-1 min-w-0 space-y-1">
-                  <p
-                    data-testid="detail-event-schedule-time"
-                    className="text-[24px] font-semibold leading-[1.2] tabular-nums text-slate-900 break-words"
+                <div className="flex-1 min-w-0 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                    <p
+                      data-testid="detail-event-schedule-time"
+                      className="text-[20px] font-bold leading-[1.25] tabular-nums text-slate-900 whitespace-nowrap"
+                    >
+                      {scheduleTimeDisplay}
+                    </p>
+                    <span
+                      data-testid="detail-event-status-badge"
+                      className={`shrink-0 whitespace-nowrap inline-flex items-center px-2.5 py-0.5 rounded-full border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${EVENT_STATUS_BADGE_STYLE[eventItem.status]}`}
+                    >
+                      {EVENT_STATUS_LABEL[eventItem.status]}
+                    </span>
+                  </div>
+
+                  <h3
+                    className={`mt-1.5 text-[18px] font-semibold leading-[1.35] break-words ${
+                      isCompleted ? 'text-slate-600' : 'text-slate-900'
+                    }`}
                   >
-                    {scheduleTimeDisplay}
-                  </p>
-                  <p className="text-[14px] font-medium leading-[1.5] tabular-nums text-slate-700">
-                    {calendarTile.fullDateLabel}
-                  </p>
+                    {eventItem.title}
+                  </h3>
+
                   {derivedDuration !== null && (
                     <p
                       data-testid="detail-event-duration"
-                      className="text-[13px] font-normal leading-[1.5] tabular-nums text-slate-600"
+                      className="mt-1 text-[13px] font-normal leading-[1.5] tabular-nums text-slate-600"
                     >
                       Thời lượng: {derivedDuration}
                     </p>
                   )}
+
                   {isCompleted && (
-                    <p className="inline-flex items-center gap-1 pt-0.5 text-[12px] font-medium leading-[1.4] text-slate-600">
+                    <p className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium leading-[1.4] text-slate-600">
                       <Lock
                         className="w-3.5 h-3.5 text-slate-500 shrink-0"
                         aria-hidden="true"
@@ -830,42 +813,48 @@ export function EventDetailDrawer({
                 </div>
               </div>
 
-              <div className="space-y-3 pt-1 border-t border-slate-200/80 text-[14px] leading-[1.5]">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-600 shrink-0 font-medium">
-                    <MapPin
-                      className="w-4 h-4 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>Địa điểm</span>
-                  </span>
-                  <span className="font-medium text-slate-900 text-right break-words min-w-0">
-                    {eventItem.location.length > 0
-                      ? eventItem.location
-                      : 'Chưa cập nhật'}
-                  </span>
-                </div>
-
-                <div className="flex items-start justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-600 shrink-0 font-medium">
-                    <FolderClosed
-                      className="w-4 h-4 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>Hồ sơ liên quan</span>
-                  </span>
-                  <span className="font-medium text-slate-900 text-right break-words min-w-0">
-                    {linkedFolderLabel}
-                  </span>
-                </div>
+              <div className="pt-4 border-t border-slate-200/80 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[13px] font-medium leading-[1.4] text-slate-500">
+                  <MapPin
+                    className="w-4 h-4 text-slate-500 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Địa điểm</span>
+                </p>
+                {eventItem.location.length > 0 ? (
+                  <p className="mt-1.5 text-[15px] font-semibold leading-[1.5] text-slate-900 break-words">
+                    {eventItem.location}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[14px] leading-[1.5] text-slate-500">
+                    Chưa cập nhật
+                  </p>
+                )}
               </div>
 
-              <div className="pt-3 border-t border-slate-200/80">
-                <p className="text-[14px] font-medium leading-[1.4] text-slate-700">
-                  Ghi chú
+              <div className="pt-4 border-t border-slate-200/80 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[13px] font-medium leading-[1.4] text-slate-500">
+                  <FolderClosed
+                    className="w-4 h-4 text-slate-500 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Hồ sơ liên quan</span>
+                </p>
+                <p className="mt-1.5 text-[15px] font-medium leading-[1.5] text-slate-900 break-words">
+                  {linkedFolderLabel}
+                </p>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200/80 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[13px] font-medium leading-[1.4] text-slate-500">
+                  <NotebookPen
+                    className="w-4 h-4 text-slate-500 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Ghi chú</span>
                 </p>
                 {eventItem.notes.length > 0 ? (
-                  <p className="mt-1.5 text-[14px] text-slate-700 leading-[1.5] whitespace-pre-wrap break-words">
+                  <p className="mt-1.5 text-[14px] leading-[1.5] text-slate-700 whitespace-pre-wrap break-words">
                     {eventItem.notes}
                   </p>
                 ) : (
@@ -873,16 +862,6 @@ export function EventDetailDrawer({
                     Chưa có ghi chú
                   </p>
                 )}
-              </div>
-
-              <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between gap-3 text-[13px] leading-[1.5]">
-                <span className="text-slate-600 shrink-0">Ngày tạo</span>
-                <span
-                  data-testid="detail-event-created-at"
-                  className="font-medium text-slate-700 tabular-nums text-right"
-                >
-                  {formatCreatedAtVietnam(eventItem.createdAt)}
-                </span>
               </div>
             </div>
 
