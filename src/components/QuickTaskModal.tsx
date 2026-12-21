@@ -13,6 +13,7 @@ import { isValidIsoDateString } from '../utils/dateUtils';
 import { useAnimatedPresence } from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
+  BusinessYearField,
   resolveDueDateFromDraft,
   TaskDueDateField,
   TaskFolderField,
@@ -22,6 +23,8 @@ import type { DueDateMode } from './TaskFormFields';
 
 interface QuickTaskModalProps {
   today: IsoDateString;
+  defaultBusinessYear: number;
+  availableBusinessYears: number[];
   folderOptions: FolderSelectOption[];
   defaultFolderId?: string | null;
   onClose: () => void;
@@ -36,6 +39,8 @@ const FOCUSABLE_SELECTOR =
 
 export function QuickTaskModal({
   today,
+  defaultBusinessYear,
+  availableBusinessYears,
   folderOptions,
   defaultFolderId = null,
   onClose,
@@ -43,17 +48,23 @@ export function QuickTaskModal({
 }: QuickTaskModalProps) {
   useBodyScrollLock(true);
 
-  const validDefaultFolder =
-    defaultFolderId !== null &&
-    folderOptions.some((option) => option.id === defaultFolderId)
-      ? defaultFolderId
-      : '';
+  const validDefaultFolderOption =
+    defaultFolderId !== null
+      ? (folderOptions.find(
+          (option) => option.id === defaultFolderId && !option.isClosedScope,
+        ) ?? null)
+      : null;
+  const validDefaultFolder = validDefaultFolderOption?.id ?? '';
+  const initialBusinessYear =
+    validDefaultFolderOption?.businessYear ?? defaultBusinessYear;
 
   const [title, setTitle] = useState('');
   const [dueMode, setDueMode] = useState<DueDateMode>('none');
   const [customDate, setCustomDate] = useState<string>(today);
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [folderId, setFolderId] = useState<string>(validDefaultFolder);
+  const [businessYear, setBusinessYear] = useState<number>(initialBusinessYear);
+  const [hasEditedYear, setHasEditedYear] = useState(false);
   const [notes, setNotes] = useState('');
 
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -101,11 +112,14 @@ export function QuickTaskModal({
     if (folderId !== validDefaultFolder) {
       return true;
     }
+    if (businessYear !== initialBusinessYear) {
+      return true;
+    }
     if (notes.trim().length > 0) {
       return true;
     }
     return false;
-  }, [title, dueMode, priority, folderId, validDefaultFolder, notes]);
+  }, [title, dueMode, priority, folderId, validDefaultFolder, businessYear, initialBusinessYear, notes]);
 
   const requestClose = useCallback(() => {
     if (isSubmittingRef.current) {
@@ -259,6 +273,7 @@ export function QuickTaskModal({
         dueDate: dueResolution.dueDate,
         priority,
         folderId: folderId === '' ? null : folderId,
+        businessYear,
         notes: notes.trim(),
       },
       clientRequestIdRef.current,
@@ -403,7 +418,37 @@ export function QuickTaskModal({
               folderId={folderId}
               folderOptions={folderOptions}
               disabled={isSubmitting}
-              onChangeFolderId={setFolderId}
+              onChangeFolderId={(nextFolderId) => {
+                setFolderId(nextFolderId);
+                if (!hasEditedYear) {
+                  const opt = folderOptions.find((o) => o.id === nextFolderId);
+                  if (opt && opt.businessYear !== null) {
+                    setBusinessYear(opt.businessYear);
+                  } else {
+                    const resolved = resolveDueDateFromDraft(
+                      dueMode,
+                      customDate,
+                      today,
+                    );
+                    if (resolved.dueDate !== null) {
+                      setBusinessYear(Number(resolved.dueDate.slice(0, 4)));
+                    } else {
+                      setBusinessYear(defaultBusinessYear);
+                    }
+                  }
+                }
+              }}
+            />
+
+            <BusinessYearField
+              id="quick-task-business-year"
+              businessYear={businessYear}
+              availableYears={availableBusinessYears}
+              disabled={isSubmitting}
+              onChangeBusinessYear={(year) => {
+                setBusinessYear(year);
+                setHasEditedYear(true);
+              }}
             />
 
             <div className="min-w-0">

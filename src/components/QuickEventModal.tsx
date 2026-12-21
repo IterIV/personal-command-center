@@ -17,10 +17,11 @@ import {
 import { useAnimatedPresence } from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { EventDateTimeInputCard } from './EventDateTimeInputCard';
-import { TaskFolderField } from './TaskFormFields';
+import { BusinessYearField, TaskFolderField } from './TaskFormFields';
 
 interface QuickEventModalProps {
   today: IsoDateString;
+  availableBusinessYears: number[];
   folderOptions: FolderSelectOption[];
   defaultFolderId?: string | null;
   onClose: () => void;
@@ -38,6 +39,7 @@ const MIDNIGHT_OVERFLOW_MESSAGE =
 
 export function QuickEventModal({
   today,
+  availableBusinessYears,
   folderOptions,
   defaultFolderId = null,
   onClose,
@@ -45,11 +47,15 @@ export function QuickEventModal({
 }: QuickEventModalProps) {
   useBodyScrollLock(true);
 
-  const validDefaultFolder =
-    defaultFolderId !== null &&
-    folderOptions.some((option) => option.id === defaultFolderId)
-      ? defaultFolderId
-      : '';
+  const validDefaultFolderOption =
+    defaultFolderId !== null
+      ? (folderOptions.find(
+          (option) => option.id === defaultFolderId && !option.isClosedScope,
+        ) ?? null)
+      : null;
+  const validDefaultFolder = validDefaultFolderOption?.id ?? '';
+  const initialBusinessYear =
+    validDefaultFolderOption?.businessYear ?? Number(today.slice(0, 4));
 
   const [title, setTitle] = useState('');
   const [date, setDate] = useState<string>(today);
@@ -57,6 +63,8 @@ export function QuickEventModal({
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('09:00');
   const [folderId, setFolderId] = useState<string>(validDefaultFolder);
+  const [businessYear, setBusinessYear] = useState<number>(initialBusinessYear);
+  const [hasEditedYear, setHasEditedYear] = useState(false);
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -109,6 +117,9 @@ export function QuickEventModal({
     if (folderId !== validDefaultFolder) {
       return true;
     }
+    if (businessYear !== initialBusinessYear) {
+      return true;
+    }
     if (location.trim().length > 0 || notes.trim().length > 0) {
       return true;
     }
@@ -122,6 +133,8 @@ export function QuickEventModal({
     endTime,
     folderId,
     validDefaultFolder,
+    businessYear,
+    initialBusinessYear,
     location,
     notes,
   ]);
@@ -300,6 +313,7 @@ export function QuickEventModal({
         location: location.trim(),
         notes: notes.trim(),
         folderId: folderId === '' ? null : folderId,
+        businessYear,
       },
       clientRequestIdRef.current,
     );
@@ -435,6 +449,12 @@ export function QuickEventModal({
                 if (dateError !== null && isValidIsoDateString(val)) {
                   setDateError(null);
                 }
+                if (!hasEditedYear && isValidIsoDateString(val)) {
+                  const selectedFolder = folderOptions.find((o) => o.id === folderId);
+                  if (!selectedFolder || selectedFolder.businessYear === null) {
+                    setBusinessYear(Number(val.slice(0, 4)));
+                  }
+                }
               }}
               onChangeStartTime={(val) => {
                 setStartTime(val);
@@ -481,7 +501,28 @@ export function QuickEventModal({
               folderOptions={folderOptions}
               emptyLabel="Sự kiện độc lập"
               disabled={isSubmitting}
-              onChangeFolderId={setFolderId}
+              onChangeFolderId={(nextFolderId) => {
+                setFolderId(nextFolderId);
+                if (!hasEditedYear) {
+                  const opt = folderOptions.find((o) => o.id === nextFolderId);
+                  if (opt && opt.businessYear !== null) {
+                    setBusinessYear(opt.businessYear);
+                  } else if (isValidIsoDateString(date)) {
+                    setBusinessYear(Number(date.slice(0, 4)));
+                  }
+                }
+              }}
+            />
+
+            <BusinessYearField
+              id="quick-event-business-year"
+              businessYear={businessYear}
+              availableYears={availableBusinessYears}
+              disabled={isSubmitting}
+              onChangeBusinessYear={(year) => {
+                setBusinessYear(year);
+                setHasEditedYear(true);
+              }}
             />
 
             <div className="min-w-0">

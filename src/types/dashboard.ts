@@ -1,8 +1,18 @@
 export type IsoDateString = string; // Format: YYYY-MM-DD in Asia/Ho_Chi_Minh
 
-export type TaskStatus = 'not_started' | 'in_progress' | 'done';
+export type FolderType = 'recurring' | 'thematic';
 
-export type EventStatus = 'scheduled' | 'completed';
+export type FolderStatus = 'active' | 'completed';
+
+export type BusinessYearFilter = number | 'all';
+
+export type TaskStatus = 'not_started' | 'in_progress' | 'done' | 'cancelled';
+
+export type PreviousTaskStatus = 'not_started' | 'in_progress';
+
+export type SubtaskStatus = 'open' | 'done' | 'cancelled';
+
+export type EventStatus = 'scheduled' | 'completed' | 'cancelled';
 
 export type TaskPriority = 'urgent' | 'high' | 'normal' | 'low';
 
@@ -14,10 +24,21 @@ export type TaskSortOption = 'priority' | 'dueDate';
 
 export type AgendaScope = 'selected_day' | 'full_week';
 
+export interface FolderOpenItemsBreakdown {
+  openChildThematicFoldersCount: number;
+  openTasksCount: number;
+  openActiveSubtasksCount: number;
+  scheduledEventsCount: number;
+}
+
 export interface Folder {
   id: string;
   name: string;
   parentId: string | null;
+  folderType: FolderType;
+  businessYear: number | null;
+  status: FolderStatus;
+  completedAt: string | null;
   dueDate: IsoDateString | null;
   notes: string;
   createdAt: string;
@@ -27,12 +48,16 @@ export interface Folder {
 export interface CreateFolderInput {
   name: string;
   parentId: string | null;
+  folderType: FolderType;
+  businessYear: number | null;
   dueDate: IsoDateString | null;
   notes: string;
 }
 
 export interface UpdateFolderInput {
   name: string;
+  folderType: FolderType;
+  businessYear: number | null;
   dueDate: IsoDateString | null;
   notes: string;
 }
@@ -42,10 +67,13 @@ export interface Task {
   title: string;
   folderId: string | null;
   status: TaskStatus;
-  previousStatus: Exclude<TaskStatus, 'done'>;
+  previousStatus: PreviousTaskStatus;
   priority: TaskPriority;
+  businessYear: number;
   dueDate: IsoDateString | null;
   completedAt: IsoDateString | null;
+  completedAtTs?: string | null;
+  cancelledAt?: string | null;
   notes: string;
   createdAt: string;
   updatedAt?: string;
@@ -56,7 +84,62 @@ export interface CreateTaskInput {
   dueDate: IsoDateString | null;
   priority: TaskPriority;
   folderId: string | null;
+  businessYear: number;
   notes: string;
+}
+
+export interface TaskSubtask {
+  id: string;
+  taskId: string;
+  title: string;
+  dueDate: IsoDateString;
+  status: SubtaskStatus;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  position: number;
+  notes: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CreateSubtaskInput {
+  title: string;
+  dueDate: IsoDateString;
+  notes: string;
+  position?: number;
+}
+
+export interface UpdateSubtaskInput {
+  title?: string;
+  dueDate?: IsoDateString;
+  status?: SubtaskStatus;
+  position?: number;
+  notes?: string;
+}
+
+export interface SubtaskMutationResult {
+  subtask: TaskSubtask;
+  parentTask: Task;
+}
+
+export interface TaskProgressSummary {
+  activeCount: number;
+  doneCount: number;
+  openCount: number;
+  cancelledCount: number;
+  percentage: number;
+  hasOpenSubtasks: boolean;
+}
+
+export interface TaskDisplayUnit {
+  kind: 'task' | 'subtask';
+  unitKey: string;
+  task: Task;
+  subtask?: TaskSubtask;
+  isDone: boolean;
+  isOverdue: boolean;
+  isParentOverdueSafeguard: boolean;
+  dueDate: IsoDateString | null;
 }
 
 export interface UpdateTaskInput {
@@ -65,6 +148,7 @@ export interface UpdateTaskInput {
   dueDate: IsoDateString | null;
   priority: TaskPriority;
   folderId: string | null;
+  businessYear: number;
   notes: string;
 }
 
@@ -72,11 +156,15 @@ export interface FolderSelectOption {
   id: string;
   label: string;
   isChild: boolean;
+  folderType: FolderType;
+  businessYear: number | null;
+  status: FolderStatus;
+  isClosedScope: boolean;
 }
 
 export interface DashboardFeedback {
-  entity: 'task' | 'folder' | 'event';
-  action: 'created' | 'updated';
+  entity: 'task' | 'subtask' | 'folder' | 'event';
+  action: 'created' | 'updated' | 'completed' | 'reopened' | 'cancelled' | 'restored';
   itemId: string;
   itemTitle: string;
   isVisibleInCurrentFilter: boolean;
@@ -93,6 +181,8 @@ export interface CalendarEvent {
   location: string;
   notes: string;
   status: EventStatus;
+  businessYear: number;
+  cancelledAt: string | null;
   createdAt: string;
   updatedAt?: string;
   folderId: string | null;
@@ -100,7 +190,12 @@ export interface CalendarEvent {
 
 export type MutationResult =
   | { ok: true }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      details?: FolderOpenItemsBreakdown;
+    };
 
 export interface CreateEventInput {
   title: string;
@@ -111,6 +206,7 @@ export interface CreateEventInput {
   location: string;
   notes: string;
   folderId: string | null;
+  businessYear: number;
 }
 
 export interface UpdateEventInput {
@@ -123,11 +219,13 @@ export interface UpdateEventInput {
   notes: string;
   status: EventStatus;
   folderId: string | null;
+  businessYear: number;
 }
 
 export interface DashboardDataset {
   folders: Folder[];
   tasks: Task[];
+  subtasks: TaskSubtask[];
   events: CalendarEvent[];
 }
 
@@ -138,6 +236,7 @@ export interface KpiMetrics {
   inProgress: number;
   overdue: number;
   completedThisWeek: number;
+  completedSubtasksThisWeek: number;
 }
 
 export interface FolderProgress {
@@ -146,6 +245,10 @@ export interface FolderProgress {
   totalCount: number;
   overdueCount: number;
   percentage: number;
+  completedSubtaskCount: number;
+  activeSubtaskCount: number;
+  completedEventCount: number;
+  activeEventCount: number;
   children: FolderProgress[];
 }
 
@@ -163,7 +266,8 @@ export interface CalendarDaySummary {
 
 export interface AgendaItem {
   id: string;
-  kind: 'task' | 'event';
+  kind: 'task' | 'subtask' | 'event';
+  parentTaskId?: string;
   date: IsoDateString;
   title: string;
   subtitle: string;
@@ -172,6 +276,7 @@ export interface AgendaItem {
   startTime?: string | null;
   isOverdue?: boolean;
   isDone?: boolean;
+  isParentOverdueSafeguard?: boolean;
   priority?: TaskPriority;
   eventStatus?: EventStatus;
 }

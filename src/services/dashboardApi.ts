@@ -2,21 +2,32 @@ import type {
   CalendarEvent,
   CreateEventInput,
   CreateFolderInput,
+  CreateSubtaskInput,
   CreateTaskInput,
   EventStatus,
   Folder,
+  FolderOpenItemsBreakdown,
+  FolderStatus,
+  FolderType,
   IsoDateString,
+  PreviousTaskStatus,
+  SubtaskMutationResult,
+  SubtaskStatus,
   Task,
   TaskPriority,
   TaskStatus,
+  TaskSubtask,
   UpdateEventInput,
   UpdateFolderInput,
+  UpdateSubtaskInput,
   UpdateTaskInput,
 } from '../types/dashboard';
+import type { PeriodicReportDto, ReportQueryParams } from '../types/report';
 
 export interface DashboardSnapshot {
   folders: Folder[];
   tasks: Task[];
+  subtasks: TaskSubtask[];
   events: CalendarEvent[];
   serverToday: IsoDateString;
 }
@@ -32,21 +43,36 @@ export type DashboardApiErrorKind =
 
 export type DashboardApiResult<T> =
   | { ok: true; data: T }
-  | { ok: false; kind: DashboardApiErrorKind; status?: number; message: string };
+  | {
+      ok: false;
+      kind: DashboardApiErrorKind;
+      status?: number;
+      code?: string;
+      details?: FolderOpenItemsBreakdown;
+      message: string;
+    };
 
 const SAFE_CSRF_HEADERS: Record<string, string> = {
   'X-Requested-With': 'XMLHttpRequest',
 };
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_FOLDER_TYPES = new Set<FolderType>(['recurring', 'thematic']);
+const VALID_FOLDER_STATUSES = new Set<FolderStatus>(['active', 'completed']);
 const VALID_TASK_STATUSES = new Set<TaskStatus>([
   'not_started',
   'in_progress',
   'done',
+  'cancelled',
 ]);
-const VALID_PREVIOUS_STATUSES = new Set<Exclude<TaskStatus, 'done'>>([
+const VALID_PREVIOUS_STATUSES = new Set<PreviousTaskStatus>([
   'not_started',
   'in_progress',
+]);
+const VALID_SUBTASK_STATUSES = new Set<SubtaskStatus>([
+  'open',
+  'done',
+  'cancelled',
 ]);
 const VALID_PRIORITIES = new Set<TaskPriority>([
   'urgent',
@@ -54,7 +80,11 @@ const VALID_PRIORITIES = new Set<TaskPriority>([
   'normal',
   'low',
 ]);
-const VALID_EVENT_STATUSES = new Set<EventStatus>(['scheduled', 'completed']);
+const VALID_EVENT_STATUSES = new Set<EventStatus>([
+  'scheduled',
+  'completed',
+  'cancelled',
+]);
 
 export function generateClientRequestId(): string {
   if (
@@ -81,6 +111,23 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
 }
 
+function isOptionalNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isValidYearNumber(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 2000 &&
+    value <= 2100
+  );
+}
+
+function isNullableYearNumber(value: unknown): value is number | null {
+  return value === null || isValidYearNumber(value);
+}
+
 function isValidFolderDto(value: unknown): value is Folder {
   if (!isPlainRecord(value)) {
     return false;
@@ -89,6 +136,12 @@ function isValidFolderDto(value: unknown): value is Folder {
     typeof value.id === 'string' &&
     typeof value.name === 'string' &&
     isNullableString(value.parentId) &&
+    typeof value.folderType === 'string' &&
+    VALID_FOLDER_TYPES.has(value.folderType as FolderType) &&
+    isNullableYearNumber(value.businessYear) &&
+    typeof value.status === 'string' &&
+    VALID_FOLDER_STATUSES.has(value.status as FolderStatus) &&
+    isNullableString(value.completedAt) &&
     isNullableString(value.dueDate) &&
     typeof value.notes === 'string' &&
     typeof value.createdAt === 'string'
@@ -106,16 +159,46 @@ function isValidTaskDto(value: unknown): value is Task {
     typeof value.status === 'string' &&
     VALID_TASK_STATUSES.has(value.status as TaskStatus) &&
     typeof value.previousStatus === 'string' &&
-    VALID_PREVIOUS_STATUSES.has(
-      value.previousStatus as Exclude<TaskStatus, 'done'>,
-    ) &&
+    VALID_PREVIOUS_STATUSES.has(value.previousStatus as PreviousTaskStatus) &&
     typeof value.priority === 'string' &&
     VALID_PRIORITIES.has(value.priority as TaskPriority) &&
+    isValidYearNumber(value.businessYear) &&
     isNullableString(value.dueDate) &&
     isNullableString(value.completedAt) &&
+    isOptionalNullableString(value.completedAtTs) &&
+    isOptionalNullableString(value.cancelledAt) &&
     typeof value.notes === 'string' &&
     typeof value.createdAt === 'string'
   );
+}
+
+function isValidSubtaskDto(value: unknown): value is TaskSubtask {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    typeof value.id === 'string' &&
+    typeof value.taskId === 'string' &&
+    typeof value.title === 'string' &&
+    typeof value.dueDate === 'string' &&
+    ISO_DATE_REGEX.test(value.dueDate) &&
+    typeof value.status === 'string' &&
+    VALID_SUBTASK_STATUSES.has(value.status as SubtaskStatus) &&
+    isNullableString(value.completedAt) &&
+    isNullableString(value.cancelledAt) &&
+    typeof value.position === 'number' &&
+    typeof value.notes === 'string' &&
+    typeof value.createdAt === 'string'
+  );
+}
+
+function isValidSubtaskMutationResultDto(
+  value: unknown,
+): value is SubtaskMutationResult {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return isValidSubtaskDto(value.subtask) && isValidTaskDto(value.parentTask);
 }
 
 function isValidCalendarEventDto(value: unknown): value is CalendarEvent {
@@ -133,6 +216,8 @@ function isValidCalendarEventDto(value: unknown): value is CalendarEvent {
     typeof value.notes === 'string' &&
     typeof value.status === 'string' &&
     VALID_EVENT_STATUSES.has(value.status as EventStatus) &&
+    isValidYearNumber(value.businessYear) &&
+    isNullableString(value.cancelledAt) &&
     typeof value.createdAt === 'string' &&
     isNullableString(value.folderId)
   );
@@ -149,6 +234,8 @@ function isValidDashboardSnapshotDto(
     value.folders.every(isValidFolderDto) &&
     Array.isArray(value.tasks) &&
     value.tasks.every(isValidTaskDto) &&
+    Array.isArray(value.subtasks) &&
+    value.subtasks.every(isValidSubtaskDto) &&
     Array.isArray(value.events) &&
     value.events.every(isValidCalendarEventDto) &&
     typeof value.serverToday === 'string' &&
@@ -180,17 +267,52 @@ function extractSafeErrorMessage(
   return null;
 }
 
+function extractErrorCode(
+  body: Record<string, unknown> | null,
+): string | undefined {
+  if (body !== null && typeof body.code === 'string' && body.code.length > 0) {
+    return body.code;
+  }
+  return undefined;
+}
+
+function extractFolderOpenItemsBreakdown(
+  body: Record<string, unknown> | null,
+): FolderOpenItemsBreakdown | undefined {
+  if (body === null || !isPlainRecord(body.details)) {
+    return undefined;
+  }
+  const d = body.details;
+  if (
+    typeof d.openChildThematicFoldersCount === 'number' &&
+    typeof d.openTasksCount === 'number' &&
+    typeof d.openActiveSubtasksCount === 'number' &&
+    typeof d.scheduledEventsCount === 'number'
+  ) {
+    return {
+      openChildThematicFoldersCount: d.openChildThematicFoldersCount,
+      openTasksCount: d.openTasksCount,
+      openActiveSubtasksCount: d.openActiveSubtasksCount,
+      scheduledEventsCount: d.scheduledEventsCount,
+    };
+  }
+  return undefined;
+}
+
 function mapErrorResponse<T>(
   response: Response,
   body: Record<string, unknown> | null,
 ): DashboardApiResult<T> {
   const serverMessage = extractSafeErrorMessage(body);
+  const code = extractErrorCode(body);
+  const details = extractFolderOpenItemsBreakdown(body);
 
   if (response.status === 401) {
     return {
       ok: false,
       kind: 'unauthorized',
       status: 401,
+      code,
       message:
         'Phiên đăng nhập đã hết hạn hoặc đã được thu hồi. Vui lòng nhập mã PIN để tiếp tục.',
     };
@@ -201,6 +323,7 @@ function mapErrorResponse<T>(
       ok: false,
       kind: 'csrf',
       status: 403,
+      code,
       message:
         'Yêu cầu không vượt qua kiểm tra bảo mật nguồn gốc. Vui lòng tải lại trang và thử lại.',
     };
@@ -211,6 +334,7 @@ function mapErrorResponse<T>(
       ok: false,
       kind: 'validation',
       status: response.status,
+      code,
       message:
         serverMessage ??
         'Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra lại các trường thông tin.',
@@ -222,6 +346,7 @@ function mapErrorResponse<T>(
       ok: false,
       kind: 'not_found',
       status: 404,
+      code,
       message:
         serverMessage ??
         'Bản ghi không còn tồn tại trên máy chủ. Hãy làm mới dữ liệu để đồng bộ.',
@@ -233,6 +358,8 @@ function mapErrorResponse<T>(
       ok: false,
       kind: 'conflict',
       status: 409,
+      code,
+      details,
       message:
         serverMessage ??
         'Xung đột dữ liệu với quy tắc nghiệp vụ. Vui lòng làm mới và thử lại.',
@@ -243,6 +370,7 @@ function mapErrorResponse<T>(
     ok: false,
     kind: 'unavailable',
     status: response.status,
+    code,
     message:
       'Dịch vụ dữ liệu tạm thời không khả dụng. Vui lòng thử lại sau ít phút.',
   };
@@ -340,6 +468,8 @@ export async function createFolderApi(
       body: {
         name: input.name,
         parentId: input.parentId,
+        folderType: input.folderType,
+        businessYear: input.businessYear,
         dueDate: input.dueDate,
         notes: input.notes,
         clientRequestId,
@@ -359,10 +489,32 @@ export async function updateFolderApi(
       method: 'PATCH',
       body: {
         name: input.name,
+        folderType: input.folderType,
+        businessYear: input.businessYear,
         dueDate: input.dueDate,
         notes: input.notes,
       },
     },
+    isValidFolderDto,
+  );
+}
+
+export async function completeFolderApi(
+  folderId: string,
+): Promise<DashboardApiResult<Folder>> {
+  return requestBusinessApi(
+    `/api/folders/${encodeURIComponent(folderId)}/complete`,
+    { method: 'POST' },
+    isValidFolderDto,
+  );
+}
+
+export async function reopenFolderApi(
+  folderId: string,
+): Promise<DashboardApiResult<Folder>> {
+  return requestBusinessApi(
+    `/api/folders/${encodeURIComponent(folderId)}/reopen`,
+    { method: 'POST' },
     isValidFolderDto,
   );
 }
@@ -380,6 +532,7 @@ export async function createTaskApi(
         dueDate: input.dueDate,
         priority: input.priority,
         folderId: input.folderId,
+        businessYear: input.businessYear,
         notes: input.notes,
         clientRequestId,
       },
@@ -402,6 +555,7 @@ export async function updateTaskApi(
         dueDate: input.dueDate,
         priority: input.priority,
         folderId: input.folderId,
+        businessYear: input.businessYear,
         notes: input.notes,
       },
     },
@@ -414,10 +568,69 @@ export async function toggleTaskCompletionApi(
 ): Promise<DashboardApiResult<Task>> {
   return requestBusinessApi(
     `/api/tasks/${encodeURIComponent(taskId)}/toggle`,
+    { method: 'POST' },
+    isValidTaskDto,
+  );
+}
+
+export async function restoreTaskApi(
+  taskId: string,
+): Promise<DashboardApiResult<Task>> {
+  return requestBusinessApi(
+    `/api/tasks/${encodeURIComponent(taskId)}/restore`,
+    { method: 'POST' },
+    isValidTaskDto,
+  );
+}
+
+export async function createSubtaskApi(
+  taskId: string,
+  input: CreateSubtaskInput,
+  clientRequestId: string,
+): Promise<DashboardApiResult<SubtaskMutationResult>> {
+  return requestBusinessApi(
+    `/api/tasks/${encodeURIComponent(taskId)}/subtasks`,
     {
       method: 'POST',
+      body: {
+        title: input.title,
+        dueDate: input.dueDate,
+        notes: input.notes,
+        position: input.position ?? 0,
+        clientRequestId,
+      },
     },
-    isValidTaskDto,
+    isValidSubtaskMutationResultDto,
+  );
+}
+
+export async function updateSubtaskApi(
+  subtaskId: string,
+  input: UpdateSubtaskInput,
+): Promise<DashboardApiResult<SubtaskMutationResult>> {
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) {
+    body.title = input.title;
+  }
+  if (input.dueDate !== undefined) {
+    body.dueDate = input.dueDate;
+  }
+  if (input.status !== undefined) {
+    body.status = input.status;
+  }
+  if (input.position !== undefined) {
+    body.position = input.position;
+  }
+  if (input.notes !== undefined) {
+    body.notes = input.notes;
+  }
+  return requestBusinessApi(
+    `/api/subtasks/${encodeURIComponent(subtaskId)}`,
+    {
+      method: 'PATCH',
+      body,
+    },
+    isValidSubtaskMutationResultDto,
   );
 }
 
@@ -438,6 +651,7 @@ export async function createEventApi(
         location: input.location,
         notes: input.notes,
         folderId: input.folderId,
+        businessYear: input.businessYear,
         clientRequestId,
       },
     },
@@ -463,8 +677,124 @@ export async function updateEventApi(
         notes: input.notes,
         status: input.status,
         folderId: input.folderId,
+        businessYear: input.businessYear,
       },
     },
     isValidCalendarEventDto,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Periodic report (F07.4 — GET /api/reports/summary, read-only)
+// ---------------------------------------------------------------------------
+
+function isCountsRecord(value: unknown): boolean {
+  return (
+    isPlainRecord(value) &&
+    typeof value.completedTasksCount === 'number' &&
+    typeof value.completedSubtasksCount === 'number' &&
+    typeof value.completedEventsCount === 'number'
+  );
+}
+
+function isNullableCount(value: unknown): boolean {
+  return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isValidPeriodicReportDto(value: unknown): value is PeriodicReportDto {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const { period, historyCoverage, periodResults, activeWorkSnapshot, currentFolderProgress } = value;
+  if (
+    !isPlainRecord(period) ||
+    (period.filterKind !== 'date_range' && period.filterKind !== 'business_year') ||
+    typeof period.label !== 'string' ||
+    typeof period.isPastPeriod !== 'boolean' ||
+    (period.filterKind === 'date_range' &&
+      !(typeof period.fromDate === 'string' && typeof period.toDate === 'string')) ||
+    (period.filterKind === 'business_year' &&
+      !(period.fromDate === null && period.toDate === null && isValidYearNumber(period.businessYear)))
+  ) {
+    return false;
+  }
+  if (
+    typeof value.asOfDate !== 'string' ||
+    !ISO_DATE_REGEX.test(value.asOfDate) ||
+    typeof value.reportAsOfTs !== 'string' ||
+    typeof value.cutoffAt !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    !isPlainRecord(historyCoverage) ||
+    typeof historyCoverage.includesLegacyBaseline !== 'boolean' ||
+    !isNullableString(historyCoverage.legacyNotice) ||
+    typeof historyCoverage.historyStartDate !== 'string'
+  ) {
+    return false;
+  }
+  if (!isPlainRecord(periodResults) || !isPlainRecord(periodResults.summary)) {
+    return false;
+  }
+  const summary = periodResults.summary;
+  if (
+    !isCountsRecord(summary) ||
+    !isNullableCount(summary.scheduledEventsInPeriodCount) ||
+    !isNullableCount(summary.cancelledEventsInPeriodCount) ||
+    !isNullableCount(summary.lateConfirmedEventsCount)
+  ) {
+    return false;
+  }
+  const details = periodResults.details;
+  if (
+    !Array.isArray(periodResults.byFolder) ||
+    !isPlainRecord(periodResults.unassigned) ||
+    !isCountsRecord(periodResults.unassigned.counts) ||
+    !isPlainRecord(details) ||
+    !Array.isArray(details.completedTasks) ||
+    !Array.isArray(details.completedSubtasks) ||
+    !Array.isArray(details.events) ||
+    !Array.isArray(details.lateConfirmedEvents)
+  ) {
+    return false;
+  }
+  return (
+    isPlainRecord(activeWorkSnapshot) &&
+    typeof activeWorkSnapshot.inProgressTasksCount === 'number' &&
+    typeof activeWorkSnapshot.openOverdueLeafCount === 'number' &&
+    Array.isArray(activeWorkSnapshot.inProgressTasks) &&
+    Array.isArray(activeWorkSnapshot.overdueLeafItems) &&
+    isPlainRecord(currentFolderProgress) &&
+    typeof currentFolderProgress.asOfDate === 'string' &&
+    Array.isArray(currentFolderProgress.nodes)
+  );
+}
+
+export function buildReportQueryString(query: ReportQueryParams): string {
+  const params = new URLSearchParams();
+  params.set('periodType', query.periodType);
+  if (query.from !== undefined) params.set('from', query.from);
+  if (query.to !== undefined) params.set('to', query.to);
+  if (query.businessYear !== undefined) params.set('businessYear', String(query.businessYear));
+  if (query.yearMode !== undefined) params.set('yearMode', query.yearMode);
+  if (query.folderId !== undefined) params.set('folderId', query.folderId);
+  if (query.folderType !== undefined && query.folderType !== 'all') {
+    params.set('folderType', query.folderType);
+  }
+  if (query.includeCompletedFolders === false) {
+    params.set('includeCompletedFolders', 'false');
+  }
+  return params.toString();
+}
+
+export async function fetchPeriodicReportApi(
+  query: ReportQueryParams,
+  signal?: AbortSignal,
+): Promise<DashboardApiResult<PeriodicReportDto>> {
+  return requestBusinessApi(
+    `/api/reports/summary?${buildReportQueryString(query)}`,
+    { method: 'GET', signal },
+    isValidPeriodicReportDto,
   );
 }

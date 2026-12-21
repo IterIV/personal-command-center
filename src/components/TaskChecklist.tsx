@@ -1,0 +1,395 @@
+import { useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Ban, Check, ChevronDown, Lock, Plus, RotateCcw } from 'lucide-react';
+import { computeTaskProgress } from '../selectors/dashboardSelectors';
+import { generateClientRequestId } from '../services/dashboardApi';
+import type {
+  IsoDateString,
+  MutationResult,
+  SubtaskStatus,
+  Task,
+  TaskSubtask,
+} from '../types/dashboard';
+import {
+  formatShortDayMonth,
+  formatRelativeDueLabel,
+  isValidIsoDateString,
+} from '../utils/dateUtils';
+
+interface TaskChecklistProps {
+  task: Task;
+  subtasks: TaskSubtask[];
+  today: IsoDateString;
+  /** True when the parent is done, cancelled or lives in a closed folder: subtask edits are blocked (R04, R09). */
+  isLocked: boolean;
+  lockMessage: string;
+  inFlightIds: ReadonlySet<string>;
+  onCreateSubtask: (
+    taskId: string,
+    input: { title: string; dueDate: IsoDateString; notes: string },
+    clientRequestId: string,
+  ) => Promise<MutationResult>;
+  onUpdateSubtaskStatus: (
+    subtaskId: string,
+    status: SubtaskStatus,
+  ) => Promise<MutationResult>;
+  onReopenTask?: () => void;
+}
+
+export function TaskChecklist({
+  task,
+  subtasks,
+  today,
+  isLocked,
+  lockMessage,
+  inFlightIds,
+  onCreateSubtask,
+  onUpdateSubtaskStatus,
+  onReopenTask,
+}: TaskChecklistProps) {
+  const progress = computeTaskProgress(task, subtasks);
+  const activeSubtasks = subtasks
+    .filter((item) => item.status !== 'cancelled')
+    .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
+  const cancelledSubtasks = subtasks.filter((item) => item.status === 'cancelled');
+
+  const [title, setTitle] = useState('');
+  const [dueDate, setDueDate] = useState<string>(task.dueDate ?? today);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const clientRequestIdRef = useRef<string>(generateClientRequestId());
+  const isCreatingRef = useRef(false);
+
+  const trimmedTitle = title.trim();
+  const isDueDateValid = isValidIsoDateString(dueDate);
+  const parentDueDate = task.dueDate;
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isCreatingRef.current || isLocked) {
+      return;
+    }
+    if (trimmedTitle.length === 0) {
+      setFormError('Vui lòng nhập tên công việc con.');
+      return;
+    }
+    if (!isDueDateValid) {
+      setFormError('Vui lòng chọn hạn cho công việc con.');
+      return;
+    }
+
+    setFormError(null);
+    isCreatingRef.current = true;
+    setIsCreating(true);
+    const result = await onCreateSubtask(
+      task.id,
+      { title: trimmedTitle, dueDate, notes: '' },
+      clientRequestIdRef.current,
+    );
+    isCreatingRef.current = false;
+    setIsCreating(false);
+
+    if (result.ok) {
+      // Fresh idempotency key only after a confirmed create (a retry before that reuses the same key).
+      clientRequestIdRef.current = generateClientRequestId();
+      setTitle('');
+      setDueDate(parentDueDate ?? today);
+    } else {
+      setFormError(result.error);
+    }
+  };
+
+  const runStatusChange = async (
+    subtaskId: string,
+    nextStatus: SubtaskStatus,
+  ): Promise<boolean> => {
+    setRowError(null);
+    const result = await onUpdateSubtaskStatus(subtaskId, nextStatus);
+    if (!result.ok) {
+      setRowError(result.error);
+    }
+    return result.ok;
+  };
+
+  const handleToggle = async (subtask: TaskSubtask) => {
+    await runStatusChange(subtask.id, subtask.status === 'done' ? 'open' : 'done');
+  };
+
+  const handleConfirmCancel = async (subtask: TaskSubtask) => {
+    await runStatusChange(subtask.id, 'cancelled');
+    setConfirmCancelId(null);
+  };
+
+  const renderDue = (subtask: TaskSubtask) => {
+    const isDone = subtask.status === 'done';
+    const info = formatRelativeDueLabel(subtask.dueDate, today, isDone);
+    const isAboveParent =
+      parentDueDate !== null && subtask.dueDate > parentDueDate && !isDone;
+    const toneClass = isDone
+      ? 'text-slate-500'
+      : info.tone === 'overdue'
+        ? 'text-red-600 font-semibold'
+        : info.tone === 'today'
+          ? 'text-[#2563EB] font-semibold'
+          : 'text-slate-600 font-medium';
+    return (
+      <div className="flex flex-col items-end gap-0.5 shrink-0">
+        <span className={`text-[12.5px] leading-[1.4] tabular-nums whitespace-nowrap ${toneClass}`}>
+          {info.text}
+        </span>
+        {isAboveParent && (
+          <span className="text-[11.5px] leading-[1.35] text-amber-700 font-medium text-right">
+            Vượt hạn công việc lớn
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section aria-labelledby="task-checklist-heading" className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3
+          id="task-checklist-heading"
+          className="text-[14px] font-semibold leading-[1.4] text-slate-800"
+        >
+          Việc con
+        </h3>
+        {progress.activeCount > 0 && (
+          <span
+            data-testid="task-checklist-progress"
+            className="text-[12.5px] font-medium text-slate-600 tabular-nums"
+          >
+            {progress.doneCount}/{progress.activeCount} · {progress.percentage}%
+          </span>
+        )}
+      </div>
+
+      {progress.activeCount > 0 && (
+        <div
+          className="h-1.5 rounded-full bg-slate-200 overflow-hidden"
+          role="presentation"
+        >
+          <div
+            className="h-full rounded-full bg-emerald-700 transition-[width] duration-[350ms]"
+            style={{ width: `${progress.percentage}%` }}
+          />
+        </div>
+      )}
+
+      {isLocked && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2 text-[13px] leading-relaxed text-slate-700">
+          <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <p>{lockMessage}</p>
+            {onReopenTask !== undefined && task.status === 'done' && (
+              <button
+                type="button"
+                onClick={onReopenTask}
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+              >
+                Mở lại công việc
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {rowError !== null && (
+        <div
+          role="alert"
+          className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+        >
+          {rowError}
+        </div>
+      )}
+
+      {activeSubtasks.length === 0 ? (
+        <p className="text-[13.5px] leading-[1.5] text-slate-500">
+          Chưa có việc con. Thêm việc con để theo dõi tiến độ từng bước.
+        </p>
+      ) : (
+        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+          {activeSubtasks.map((subtask) => {
+            const isDone = subtask.status === 'done';
+            const isUpdating = inFlightIds.has(subtask.id);
+            return (
+              <li key={subtask.id} className="px-2.5 py-1.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => void handleToggle(subtask)}
+                  disabled={isLocked || isUpdating}
+                  aria-busy={isUpdating}
+                  aria-pressed={isDone}
+                  aria-label={
+                    isDone
+                      ? `Mở lại việc con: ${subtask.title}`
+                      : `Hoàn thành việc con: ${subtask.title}`
+                  }
+                  className="w-11 h-11 -ml-1 flex items-center justify-center shrink-0 rounded-lg disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
+                >
+                  <span
+                    className={`w-[19px] h-[19px] rounded-[5px] border flex items-center justify-center transition-colors ${
+                      isDone ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-slate-400 bg-white'
+                    }`}
+                  >
+                    {isDone && <Check className="w-3.5 h-3.5 stroke-[2.75]" aria-hidden="true" />}
+                  </span>
+                </button>
+                <div className="flex-1 min-w-0 py-1">
+                  <p
+                    className={`text-[14.5px] leading-[1.45] font-medium break-words ${
+                      isDone ? 'line-through text-slate-500' : 'text-slate-900'
+                    }`}
+                  >
+                    {subtask.title}
+                  </p>
+                  <p className="text-[12px] leading-[1.4] text-slate-500">
+                    Hạn {formatShortDayMonth(subtask.dueDate)}
+                  </p>
+                </div>
+                {renderDue(subtask)}
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelId(subtask.id)}
+                    disabled={isUpdating}
+                    aria-label={`Hủy việc con: ${subtask.title}`}
+                    className="w-11 h-11 -mr-1 flex items-center justify-center shrink-0 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
+                  >
+                    <Ban className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+                </div>
+                {confirmCancelId === subtask.id && !isLocked && (
+                  <div
+                    role="group"
+                    aria-label="Xác nhận hủy việc con"
+                    className="mt-1.5 mb-1 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="text-[13px] leading-[1.45] text-slate-700">
+                      Hủy việc con này? Việc con bị hủy không tính vào tiến độ và có thể khôi phục.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelId(null)}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      >
+                        Giữ lại
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmCancel(subtask)}
+                        disabled={isUpdating}
+                        className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 text-[13px] font-semibold text-white hover:bg-slate-900 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      >
+                        Hủy việc con
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {cancelledSubtasks.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70">
+          <button
+            type="button"
+            onClick={() => setShowCancelled((prev) => !prev)}
+            aria-expanded={showCancelled}
+            className="w-full min-h-[44px] px-3 flex items-center justify-between gap-2 text-[13px] font-semibold text-slate-600 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+          >
+            <span>Đã hủy ({cancelledSubtasks.length})</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${showCancelled ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+          {showCancelled && (
+            <ul className="divide-y divide-slate-200 border-t border-slate-200">
+              {cancelledSubtasks.map((subtask) => {
+                const isUpdating = inFlightIds.has(subtask.id);
+                return (
+                  <li key={subtask.id} className="flex items-center gap-2 px-3 py-2 min-w-0">
+                    <p className="flex-1 min-w-0 text-[13.5px] text-slate-500 line-through break-words">
+                      {subtask.title}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void runStatusChange(subtask.id, 'open')}
+                      disabled={isLocked || isUpdating}
+                      className="min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Khôi phục</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {!isLocked && (
+        <form
+          onSubmit={handleCreate}
+          noValidate
+          aria-label="Thêm việc con"
+          className="rounded-xl border border-dashed border-slate-300 bg-white p-3 space-y-2.5"
+        >
+          {formError !== null && (
+            <div
+              role="alert"
+              className="px-3 py-2 rounded-lg bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+            >
+              {formError}
+            </div>
+          )}
+          <label className="block">
+            <span className="text-[13px] font-medium text-slate-700">Tên việc con</span>
+            <input
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={300}
+              disabled={isCreating}
+              placeholder="Ví dụ: Gửi bản dự thảo"
+              className="mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-[16px] text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[13px] font-medium text-slate-700">
+              Hạn <span className="text-red-600">*</span>
+            </span>
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(event) => setDueDate(event.target.value)}
+              disabled={isCreating}
+              required
+              aria-invalid={!isDueDateValid}
+              className="pcc-native-dt-input mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-[16px] tabular-nums text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={isCreating}
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[14px] font-semibold text-white pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>{isCreating ? 'Đang thêm...' : 'Thêm việc con'}</span>
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
-import { Calendar, FolderClosed, Pencil, X } from 'lucide-react';
+import { Ban, Calendar, FolderClosed, Lock, Pencil, RotateCcw, X } from 'lucide-react';
 import { PRIORITY_LABEL, STATUS_LABEL } from '../selectors/dashboardSelectors';
 import type {
   FolderSelectOption,
   IsoDateString,
   MutationResult,
+  SubtaskStatus,
   Task,
   TaskPriority,
   TaskStatus,
+  TaskSubtask,
   UpdateTaskInput,
 } from '../types/dashboard';
 import {
@@ -16,12 +18,14 @@ import {
   formatShortDayMonth,
   isValidIsoDateString,
 } from '../utils/dateUtils';
+import { TaskChecklist } from './TaskChecklist';
 import {
   useAnimatedPresence,
   type PresenceState,
 } from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
+  BusinessYearField,
   getDueDateModeFromValue,
   resolveDueDateFromDraft,
   TaskDueDateField,
@@ -33,6 +37,8 @@ import type { DueDateMode } from './TaskFormFields';
 interface TaskDetailDrawerProps {
   task: Task;
   today: IsoDateString;
+  availableBusinessYears: number[];
+  isFolderClosed?: boolean;
   folderOptions: FolderSelectOption[];
   folderLabelMap: Record<string, string>;
   validFolderIds: Set<string>;
@@ -40,13 +46,51 @@ interface TaskDetailDrawerProps {
   onPanelAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
   onClose: () => void;
   onSave: (taskId: string, input: UpdateTaskInput) => Promise<MutationResult>;
+  /** All subtasks of this task, including cancelled ones (for the "Đã hủy" group). */
+  subtasks?: TaskSubtask[];
+  subtaskInFlightIds?: ReadonlySet<string>;
+  onCreateSubtask?: (
+    taskId: string,
+    input: { title: string; dueDate: IsoDateString; notes: string },
+    clientRequestId: string,
+  ) => Promise<MutationResult>;
+  onUpdateSubtaskStatus?: (
+    subtaskId: string,
+    status: SubtaskStatus,
+  ) => Promise<MutationResult>;
+  onRestoreTask?: (taskId: string) => Promise<MutationResult>;
+}
+
+/** Completion time per R05: date + time when known (completed_at_ts), date only for legacy rows. */
+function formatCompletedAtLabel(task: Task): string {
+  if (task.completedAtTs === null || task.completedAtTs === undefined) {
+    const [year, month, day] = (task.completedAt ?? '').split('-');
+    return year && month && day ? `${day}/${month}/${year}` : '';
+  }
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(task.completedAtTs));
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${pick('day')}/${pick('month')}/${pick('year')} · ${pick('hour')}:${pick('minute')}`;
 }
 
 type PendingDiscardAction = { type: 'close' } | { type: 'cancel_edit' };
 
-const STATUS_OPTIONS: TaskStatus[] = ['not_started', 'in_progress', 'done'];
+type EditableTaskStatus = Exclude<TaskStatus, 'cancelled'>;
 
-const STATUS_ACTIVE_STYLE: Record<TaskStatus, string> = {
+const STATUS_OPTIONS: EditableTaskStatus[] = [
+  'not_started',
+  'in_progress',
+  'done',
+];
+
+const STATUS_ACTIVE_STYLE: Record<EditableTaskStatus, string> = {
   not_started: 'border-slate-500 bg-slate-100 text-slate-800 font-semibold',
   in_progress: 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold',
   done: 'border-emerald-600 bg-emerald-50/80 text-emerald-700 font-semibold',
@@ -56,6 +100,7 @@ const STATUS_BADGE_STYLE: Record<TaskStatus, string> = {
   not_started: 'bg-slate-100 text-slate-700 border-slate-200',
   in_progress: 'bg-blue-50 text-[#2563EB] border-blue-200',
   done: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  cancelled: 'bg-slate-100 text-slate-600 border-slate-300',
 };
 
 const PRIORITY_BADGE_STYLE: Record<TaskPriority, string> = {
@@ -71,6 +116,8 @@ const FOCUSABLE_SELECTOR =
 export function TaskDetailDrawer({
   task,
   today,
+  availableBusinessYears,
+  isFolderClosed = false,
   folderOptions,
   folderLabelMap,
   validFolderIds,
@@ -78,19 +125,27 @@ export function TaskDetailDrawer({
   onPanelAnimationEnd,
   onClose,
   onSave,
+  subtasks = [],
+  subtaskInFlightIds,
+  onCreateSubtask,
+  onUpdateSubtaskStatus,
+  onRestoreTask,
 }: TaskDetailDrawerProps) {
   useBodyScrollLock(true);
   const isExiting = presenceState === 'EXITING';
 
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
-  const [status, setStatus] = useState<TaskStatus>(task.status);
+  const [status, setStatus] = useState<EditableTaskStatus>(
+    task.status === 'cancelled' ? task.previousStatus : task.status,
+  );
   const [dueMode, setDueMode] = useState<DueDateMode>(() =>
     getDueDateModeFromValue(task.dueDate, today),
   );
   const [customDate, setCustomDate] = useState<string>(task.dueDate ?? today);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
   const [folderId, setFolderId] = useState<string>(task.folderId ?? '');
+  const [businessYear, setBusinessYear] = useState<number>(task.businessYear);
   const [notes, setNotes] = useState<string>(task.notes);
 
   const [titleTouched, setTitleTouched] = useState(false);
@@ -178,6 +233,9 @@ export function TaskDetailDrawer({
     if (normalizedFolderId !== task.folderId) {
       return true;
     }
+    if (businessYear !== task.businessYear) {
+      return true;
+    }
     if (normalizedNotes !== task.notes) {
       return true;
     }
@@ -195,6 +253,8 @@ export function TaskDetailDrawer({
     task.priority,
     normalizedFolderId,
     task.folderId,
+    businessYear,
+    task.businessYear,
     normalizedNotes,
     task.notes,
   ]);
@@ -220,11 +280,12 @@ export function TaskDetailDrawer({
 
   const resetDraftFromTask = useCallback(() => {
     setTitle(task.title);
-    setStatus(task.status);
+    setStatus(task.status === 'cancelled' ? task.previousStatus : task.status);
     setDueMode(getDueDateModeFromValue(task.dueDate, today));
     setCustomDate(task.dueDate ?? today);
     setPriority(task.priority);
     setFolderId(task.folderId ?? '');
+    setBusinessYear(task.businessYear);
     setNotes(task.notes);
     setTitleTouched(false);
     setDateTouched(false);
@@ -232,7 +293,7 @@ export function TaskDetailDrawer({
   }, [task, today]);
 
   const startEditing = () => {
-    if (isSubmittingRef.current) {
+    if (isSubmittingRef.current || isFolderClosed) {
       return;
     }
     resetDraftFromTask();
@@ -371,8 +432,21 @@ export function TaskDetailDrawer({
     };
   }, [pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
 
+  const hasOpenSubtasks = subtasks.some((item) => item.status === 'open');
+  const isChecklistLocked =
+    isFolderClosed || task.status === 'done' || task.status === 'cancelled';
+  const checklistLockMessage = isFolderClosed
+    ? 'Hồ sơ đã kết thúc nên việc con chỉ đọc.'
+    : task.status === 'cancelled'
+      ? 'Công việc đã hủy. Khôi phục công việc để thao tác với việc con.'
+      : 'Công việc đã hoàn thành. Mở lại công việc để thêm hoặc sửa việc con.';
+
   const handleQuickStatusChange = async (nextStatus: TaskStatus) => {
-    if (isSubmittingRef.current || nextStatus === task.status) {
+    if (isSubmittingRef.current || isFolderClosed || nextStatus === task.status) {
+      return;
+    }
+    if (nextStatus === 'done' && hasOpenSubtasks) {
+      setSubmitError('Hoàn thành tất cả việc con trước khi đánh dấu công việc này là xong.');
       return;
     }
 
@@ -386,6 +460,7 @@ export function TaskDetailDrawer({
       dueDate: task.dueDate,
       priority: task.priority,
       folderId: task.folderId,
+      businessYear: task.businessYear,
       notes: task.notes,
     });
 
@@ -428,6 +503,7 @@ export function TaskDetailDrawer({
       dueDate: dueResolution.dueDate,
       priority,
       folderId: normalizedFolderId,
+      businessYear,
       notes: normalizedNotes,
     });
 
@@ -529,6 +605,18 @@ export function TaskDetailDrawer({
                   className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
                 >
                   {submitError}
+                </div>
+              )}
+
+              {isFolderClosed && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2 text-[13px] text-emerald-900 leading-relaxed">
+                  <Lock
+                    className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Công việc thuộc hồ sơ đã kết thúc (chỉ đọc). Hãy mở lại hồ sơ trước khi thay đổi.
+                  </span>
                 </div>
               )}
 
@@ -637,6 +725,14 @@ export function TaskDetailDrawer({
                 onChangeFolderId={setFolderId}
               />
 
+              <BusinessYearField
+                id="detail-task-business-year"
+                businessYear={businessYear}
+                availableYears={availableBusinessYears}
+                disabled={isSubmitting}
+                onChangeBusinessYear={setBusinessYear}
+              />
+
               <div className="min-w-0">
                 <label
                   htmlFor="detail-task-notes"
@@ -707,6 +803,18 @@ export function TaskDetailDrawer({
                 </div>
               )}
 
+              {isFolderClosed && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2 text-[13px] text-emerald-900 leading-relaxed">
+                  <Lock
+                    className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Công việc thuộc hồ sơ đã kết thúc (chỉ đọc). Hãy mở lại hồ sơ trước khi thay đổi.
+                  </span>
+                </div>
+              )}
+
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -755,7 +863,13 @@ export function TaskDetailDrawer({
                         key={item}
                         type="button"
                         aria-pressed={isSelected}
-                        disabled={isSubmitting || isExiting}
+                        disabled={
+                          isSubmitting ||
+                          isExiting ||
+                          isFolderClosed ||
+                          task.status === 'cancelled' ||
+                          (item === 'done' && hasOpenSubtasks)
+                        }
                         onClick={() => void handleQuickStatusChange(item)}
                         className={`min-h-[44px] px-2 rounded-xl border text-[13px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
                           isSelected
@@ -769,6 +883,70 @@ export function TaskDetailDrawer({
                   })}
                 </div>
               </div>
+
+              {hasOpenSubtasks && task.status !== 'done' && task.status !== 'cancelled' && (
+                <p className="-mt-1 text-[12.5px] leading-[1.5] text-slate-600">
+                  Còn việc con đang mở: hoàn thành hết việc con để đánh dấu công việc này là xong.
+                </p>
+              )}
+
+              {task.status === 'cancelled' ? (
+                <div className="p-3.5 rounded-xl bg-slate-100 border border-slate-200 space-y-2.5">
+                  <p className="text-[13.5px] leading-[1.5] text-slate-700">
+                    Công việc đã hủy. Việc con được giữ nguyên và sẽ hiện lại khi khôi phục.
+                  </p>
+                  {onRestoreTask !== undefined && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isExiting || isFolderClosed}
+                      onClick={() => {
+                        void (async () => {
+                          setSubmitError(null);
+                          const result = await onRestoreTask(task.id);
+                          if (!isMountedRef.current) return;
+                          if (!result.ok) setSubmitError(result.error);
+                        })();
+                      }}
+                      className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#2563EB] bg-white text-[15px] font-semibold text-[#2563EB] hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    >
+                      <RotateCcw className="w-[18px] h-[18px]" aria-hidden="true" />
+                      <span>Khôi phục công việc</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                task.status !== 'done' && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isExiting || isFolderClosed}
+                    onClick={() => void handleQuickStatusChange('cancelled')}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-[14px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  >
+                    <Ban className="w-4 h-4" aria-hidden="true" />
+                    <span>Hủy công việc</span>
+                  </button>
+                )
+              )}
+
+              {onCreateSubtask !== undefined && onUpdateSubtaskStatus !== undefined && (
+                <div className="pt-1 border-t border-slate-200/80">
+                  <TaskChecklist
+                    task={task}
+                    subtasks={subtasks}
+                    today={today}
+                    isLocked={isChecklistLocked || isExiting}
+                    lockMessage={checklistLockMessage}
+                    inFlightIds={subtaskInFlightIds ?? new Set<string>()}
+                    onCreateSubtask={onCreateSubtask}
+                    onUpdateSubtaskStatus={onUpdateSubtaskStatus}
+                    onReopenTask={
+                      task.status === 'done'
+                        ? () => void handleQuickStatusChange('in_progress')
+                        : undefined
+                    }
+                  />
+                </div>
+              )}
 
               <div className="space-y-3 pt-1 border-t border-slate-200/80 text-[14px] leading-[1.5]">
                 <div className="flex items-center justify-between gap-3">
@@ -793,11 +971,18 @@ export function TaskDetailDrawer({
                   </span>
                 </div>
 
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600 font-medium">Năm nghiệp vụ</span>
+                  <span className="font-medium text-slate-900 tabular-nums">
+                    Năm {task.businessYear}
+                  </span>
+                </div>
+
                 {task.completedAt !== null && (
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-slate-600 font-medium">Ngày hoàn thành</span>
                     <span className="font-medium text-emerald-700 tabular-nums">
-                      {formatShortDayMonth(task.completedAt)}
+                      {formatCompletedAtLabel(task)}
                     </span>
                   </div>
                 )}
@@ -844,7 +1029,7 @@ export function TaskDetailDrawer({
               <button
                 type="button"
                 onClick={startEditing}
-                disabled={isSubmitting || isExiting}
+                disabled={isSubmitting || isExiting || isFolderClosed}
                 className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />

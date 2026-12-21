@@ -1,32 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildAgendaItems,
+  buildAvailableBusinessYears,
   buildFolderLabelMap,
   buildHierarchicalFolderOptions,
   buildRootFolderOptions,
   buildWeeklyCalendarDays,
   computeFolderProgress,
   computeKpiMetrics,
+  countPriorYearOverdueTasks,
   doesTaskMatchCurrentFilter,
-  filterAndSortTasks,
+  filterAndSortTaskDisplayUnits,
+  filterDataByBusinessYear,
   isDateVisibleInCalendarScope,
   validateFolderParentRelation,
 } from '../selectors/dashboardSelectors';
 import {
+  completeFolderApi,
   createEventApi,
   createFolderApi,
+  createSubtaskApi,
   createTaskApi,
   fetchDashboardSnapshot,
+  reopenFolderApi,
+  restoreTaskApi,
   toggleTaskCompletionApi,
+  updateSubtaskApi,
   updateEventApi,
   updateFolderApi,
   updateTaskApi,
 } from '../services/dashboardApi';
 import type {
   AgendaScope,
+  BusinessYearFilter,
   CalendarEvent,
   CreateEventInput,
   CreateFolderInput,
+  CreateSubtaskInput,
   CreateTaskInput,
   DashboardDataset,
   DashboardFeedback,
@@ -34,9 +44,13 @@ import type {
   IsoDateString,
   KpiFilterKey,
   MutationResult,
+  SubtaskMutationResult,
+  SubtaskStatus,
   Task,
+  TaskDisplayUnit,
   TaskFilterTab,
   TaskSortOption,
+  TaskSubtask,
   UpdateEventInput,
   UpdateFolderInput,
   UpdateTaskInput,
@@ -54,7 +68,8 @@ export type DashboardLoadStatus = 'loading' | 'ready' | 'error';
 
 export type ActionErrorSource =
   | { kind: 'refresh' }
-  | { kind: 'toggle_task'; taskId: string };
+  | { kind: 'toggle_task'; taskId: string }
+  | { kind: 'subtask_status'; subtaskId: string; targetStatus: SubtaskStatus };
 
 interface ActionErrorRecord {
   id: string;
@@ -74,8 +89,20 @@ export interface UseDashboardStateOptions {
 const EMPTY_DATASET: DashboardDataset = {
   folders: [],
   tasks: [],
+  subtasks: [],
   events: [],
 };
+
+function upsertSubtaskById(
+  subtasks: TaskSubtask[],
+  incoming: TaskSubtask,
+): TaskSubtask[] {
+  const index = subtasks.findIndex((item) => item.id === incoming.id);
+  if (index === -1) {
+    return [...subtasks, incoming];
+  }
+  return subtasks.map((item) => (item.id === incoming.id ? incoming : item));
+}
 
 function upsertFolderById(folders: Folder[], incoming: Folder): Folder[] {
   const index = folders.findIndex((item) => item.id === incoming.id);
@@ -117,6 +144,13 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   const [togglingTaskIds, setTogglingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
+  const [subtaskInFlightIds, setSubtaskInFlightIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+
+  const [selectedBusinessYear, setSelectedBusinessYear] =
+    useState<BusinessYearFilter>(() => Number(getTodayIsoInVietnam().slice(0, 4)));
+  const hasUserSelectedYearRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('all');
   const [activeKpiFilter, setActiveKpiFilter] = useState<KpiFilterKey | null>(
@@ -143,6 +177,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const togglingTaskIdsRef = useRef<Set<string>>(new Set());
+  const subtaskInFlightRef = useRef<Set<string>>(new Set());
   const notificationSeqRef = useRef(0);
   const actionErrorRecordRef = useRef<ActionErrorRecord | null>(null);
 
@@ -151,6 +186,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
   const filterContextRef = useRef({
     today,
+    selectedBusinessYear,
     activeTab,
     activeKpiFilter,
     selectedDate,
@@ -159,12 +195,18 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   });
   filterContextRef.current = {
     today,
+    selectedBusinessYear,
     activeTab,
     activeKpiFilter,
     selectedDate,
     weekStartMonday,
     agendaScope,
   };
+
+  const handleSelectBusinessYear = useCallback((year: BusinessYearFilter) => {
+    hasUserSelectedYearRef.current = true;
+    setSelectedBusinessYear(year);
+  }, []);
 
   const notifySessionExpired = useCallback(() => {
     if (loadAbortRef.current !== null) {
@@ -249,11 +291,11 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           return;
         }
 
-        const { folders, tasks, events, serverToday } = result.data;
+        const { folders, tasks, subtasks, events, serverToday } = result.data;
         const isFirstLoad = !hasLoadedOnceRef.current;
         hasLoadedOnceRef.current = true;
 
-        setDataset({ folders, tasks, events });
+        setDataset({ folders, tasks, subtasks, events });
         setToday(serverToday);
         setLoadError(null);
         resolveActionError((source) => source.kind === 'refresh');
@@ -262,6 +304,9 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (isFirstLoad) {
           setWeekStartMonday(getWeekStartMonday(serverToday));
           setSelectedDate(serverToday);
+          if (!hasUserSelectedYearRef.current) {
+            setSelectedBusinessYear(Number(serverToday.slice(0, 4)));
+          }
         }
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
@@ -302,8 +347,6 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     };
   }, [loadSnapshot]);
 
-  // Auto-dismiss lifecycle for dashboardFeedback is owned by ToastNotification (NF-04: 3s).
-
   const createFolder = useCallback(
     async (
       input: CreateFolderInput,
@@ -327,14 +370,21 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       if (!relationCheck.valid) {
         return {
           ok: false,
-          error: 'Hồ sơ cấp trên không hợp lệ hoặc không phải hồ sơ lớn.',
+          error:
+            relationCheck.reason ??
+            'Hồ sơ cấp trên không hợp lệ hoặc không phải hồ sơ lớn.',
         };
       }
+
+      const normalizedYear =
+        input.folderType === 'recurring' ? null : input.businessYear;
 
       const result = await createFolderApi(
         {
           name: trimmedName,
           parentId: input.parentId,
+          folderType: input.folderType,
+          businessYear: normalizedYear,
           dueDate: input.dueDate,
           notes: input.notes.trim(),
         },
@@ -349,7 +399,12 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return {
+          ok: false,
+          error: result.message,
+          code: result.code,
+          details: result.details,
+        };
       }
 
       const createdFolder = result.data;
@@ -386,8 +441,13 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         };
       }
 
+      const normalizedYear =
+        input.folderType === 'recurring' ? null : input.businessYear;
+
       const result = await updateFolderApi(folderId, {
         name: trimmedName,
+        folderType: input.folderType,
+        businessYear: normalizedYear,
         dueDate: input.dueDate,
         notes: input.notes.trim(),
       });
@@ -400,7 +460,12 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return {
+          ok: false,
+          error: result.message,
+          code: result.code,
+          details: result.details,
+        };
       }
 
       const updatedFolder = result.data;
@@ -413,6 +478,82 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         action: 'updated',
         itemId: updatedFolder.id,
         itemTitle: updatedFolder.name,
+        isVisibleInCurrentFilter: true,
+      });
+
+      return { ok: true };
+    },
+    [notifySessionExpired, reportDashboardFeedback],
+  );
+
+  const completeFolder = useCallback(
+    async (folderId: string): Promise<MutationResult> => {
+      const result = await completeFolderApi(folderId);
+
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return {
+          ok: false,
+          error: result.message,
+          code: result.code,
+          details: result.details,
+        };
+      }
+
+      const completedFolder = result.data;
+      setDataset((prev) => ({
+        ...prev,
+        folders: upsertFolderById(prev.folders, completedFolder),
+      }));
+      reportDashboardFeedback({
+        entity: 'folder',
+        action: 'completed',
+        itemId: completedFolder.id,
+        itemTitle: completedFolder.name,
+        isVisibleInCurrentFilter: true,
+      });
+
+      return { ok: true };
+    },
+    [notifySessionExpired, reportDashboardFeedback],
+  );
+
+  const reopenFolder = useCallback(
+    async (folderId: string): Promise<MutationResult> => {
+      const result = await reopenFolderApi(folderId);
+
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return {
+          ok: false,
+          error: result.message,
+          code: result.code,
+          details: result.details,
+        };
+      }
+
+      const reopenedFolder = result.data;
+      setDataset((prev) => ({
+        ...prev,
+        folders: upsertFolderById(prev.folders, reopenedFolder),
+      }));
+      reportDashboardFeedback({
+        entity: 'folder',
+        action: 'reopened',
+        itemId: reopenedFolder.id,
+        itemTitle: reopenedFolder.name,
         isVisibleInCurrentFilter: true,
       });
 
@@ -451,6 +592,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           dueDate: input.dueDate,
           priority: input.priority,
           folderId: input.folderId,
+          businessYear: input.businessYear,
           notes: input.notes.trim(),
         },
         clientRequestId,
@@ -464,7 +606,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return { ok: false, error: result.message, code: result.code };
       }
 
       const createdTask = result.data;
@@ -474,12 +616,17 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       }));
 
       const ctx = filterContextRef.current;
-      const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
-        createdTask,
-        ctx.today,
-        ctx.activeTab,
-        ctx.activeKpiFilter,
-      );
+      const matchesYear =
+        ctx.selectedBusinessYear === 'all' ||
+        createdTask.businessYear === ctx.selectedBusinessYear;
+      const isVisibleInCurrentFilter =
+        matchesYear &&
+        doesTaskMatchCurrentFilter(
+          createdTask,
+          ctx.today,
+          ctx.activeTab,
+          ctx.activeKpiFilter,
+        );
 
       reportDashboardFeedback({
         entity: 'task',
@@ -524,6 +671,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         dueDate: input.dueDate,
         priority: input.priority,
         folderId: input.folderId,
+        businessYear: input.businessYear,
         notes: input.notes.trim(),
       });
 
@@ -535,7 +683,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return { ok: false, error: result.message, code: result.code };
       }
 
       const updatedTask = result.data;
@@ -545,12 +693,17 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       }));
 
       const ctx = filterContextRef.current;
-      const isVisibleInCurrentFilter = doesTaskMatchCurrentFilter(
-        updatedTask,
-        ctx.today,
-        ctx.activeTab,
-        ctx.activeKpiFilter,
-      );
+      const matchesYear =
+        ctx.selectedBusinessYear === 'all' ||
+        updatedTask.businessYear === ctx.selectedBusinessYear;
+      const isVisibleInCurrentFilter =
+        matchesYear &&
+        doesTaskMatchCurrentFilter(
+          updatedTask,
+          ctx.today,
+          ctx.activeTab,
+          ctx.activeKpiFilter,
+        );
 
       reportDashboardFeedback({
         entity: 'task',
@@ -620,6 +773,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           location: input.location.trim(),
           notes: input.notes.trim(),
           folderId: input.folderId,
+          businessYear: input.businessYear,
         },
         clientRequestId,
       );
@@ -632,7 +786,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return { ok: false, error: result.message, code: result.code };
       }
 
       const createdEvent = result.data;
@@ -642,12 +796,17 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       }));
 
       const ctx = filterContextRef.current;
-      const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
-        createdEvent.date,
-        ctx.selectedDate,
-        ctx.weekStartMonday,
-        ctx.agendaScope,
-      );
+      const matchesYear =
+        ctx.selectedBusinessYear === 'all' ||
+        createdEvent.businessYear === ctx.selectedBusinessYear;
+      const isVisibleInCurrentFilter =
+        matchesYear &&
+        isDateVisibleInCalendarScope(
+          createdEvent.date,
+          ctx.selectedDate,
+          ctx.weekStartMonday,
+          ctx.agendaScope,
+        );
 
       reportDashboardFeedback({
         entity: 'event',
@@ -713,7 +872,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       );
       if (
         existingEvent !== undefined &&
-        existingEvent.status === 'completed' &&
+        (existingEvent.status === 'completed' ||
+          existingEvent.status === 'cancelled') &&
         (input.date !== existingEvent.date ||
           input.isAllDay !== existingEvent.isAllDay ||
           resolvedStartTime !== existingEvent.startTime ||
@@ -721,7 +881,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       ) {
         return {
           ok: false,
-          error: 'Sự kiện đã kết thúc không cho phép điều chỉnh thời gian.',
+          error:
+            'Sự kiện đã kết thúc hoặc đã hủy không cho phép điều chỉnh thời gian.',
         };
       }
 
@@ -735,6 +896,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         notes: input.notes.trim(),
         status: input.status,
         folderId: input.folderId,
+        businessYear: input.businessYear,
       });
 
       if (!isMountedRef.current) {
@@ -745,7 +907,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         if (result.kind === 'unauthorized') {
           notifySessionExpired();
         }
-        return { ok: false, error: result.message };
+        return { ok: false, error: result.message, code: result.code };
       }
 
       const updatedEvent = result.data;
@@ -755,16 +917,34 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       }));
 
       const ctx = filterContextRef.current;
-      const isVisibleInCurrentFilter = isDateVisibleInCalendarScope(
-        updatedEvent.date,
-        ctx.selectedDate,
-        ctx.weekStartMonday,
-        ctx.agendaScope,
-      );
+      const matchesYear =
+        ctx.selectedBusinessYear === 'all' ||
+        updatedEvent.businessYear === ctx.selectedBusinessYear;
+      const isVisibleInCurrentFilter =
+        matchesYear &&
+        isDateVisibleInCalendarScope(
+          updatedEvent.date,
+          ctx.selectedDate,
+          ctx.weekStartMonday,
+          ctx.agendaScope,
+        );
+
+      let feedbackAction: DashboardFeedback['action'] = 'updated';
+      if (existingEvent !== undefined && existingEvent.status !== updatedEvent.status) {
+        if (updatedEvent.status === 'cancelled') {
+          feedbackAction = 'cancelled';
+        } else if (existingEvent.status === 'cancelled' && updatedEvent.status === 'scheduled') {
+          feedbackAction = 'restored';
+        } else if (updatedEvent.status === 'completed') {
+          feedbackAction = 'completed';
+        } else if (existingEvent.status === 'completed' && updatedEvent.status === 'scheduled') {
+          feedbackAction = 'reopened';
+        }
+      }
 
       reportDashboardFeedback({
         entity: 'event',
-        action: 'updated',
+        action: feedbackAction,
         itemId: updatedEvent.id,
         itemTitle: updatedEvent.title,
         isVisibleInCurrentFilter,
@@ -800,6 +980,143 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     setAgendaScope('selected_day');
     setDashboardFeedbackRecord(null);
   }, []);
+
+  const applySubtaskMutation = useCallback(
+    (result: SubtaskMutationResult) => {
+      setDataset((prev) => ({
+        ...prev,
+        subtasks: upsertSubtaskById(prev.subtasks, result.subtask),
+        tasks: prev.tasks.map((task) =>
+          task.id === result.parentTask.id ? result.parentTask : task,
+        ),
+      }));
+    },
+    [],
+  );
+
+  // Server-confirmed create: the new subtask and the recomputed parent come from the API.
+  const createSubtask = useCallback(
+    async (
+      taskId: string,
+      input: CreateSubtaskInput,
+      clientRequestId: string,
+    ): Promise<MutationResult> => {
+      const trimmedTitle = input.title.trim();
+      if (trimmedTitle.length === 0) {
+        return { ok: false, error: 'Vui lòng nhập tên công việc con.' };
+      }
+      if (!isValidIsoDateString(input.dueDate)) {
+        return { ok: false, error: 'Vui lòng chọn hạn cho công việc con.' };
+      }
+
+      const result = await createSubtaskApi(
+        taskId,
+        { ...input, title: trimmedTitle, notes: input.notes.trim() },
+        clientRequestId,
+      );
+
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message, code: result.code };
+      }
+
+      applySubtaskMutation(result.data);
+      return { ok: true };
+    },
+    [applySubtaskMutation, notifySessionExpired],
+  );
+
+  // Explicit target status (T1 / T2 / T4 / T4b). Concurrent calls for the same subtask are ignored.
+  const updateSubtaskStatus = useCallback(
+    async (
+      subtaskId: string,
+      status: SubtaskStatus,
+    ): Promise<MutationResult> => {
+      if (subtaskInFlightRef.current.has(subtaskId)) {
+        return { ok: true };
+      }
+
+      subtaskInFlightRef.current.add(subtaskId);
+      setSubtaskInFlightIds(new Set(subtaskInFlightRef.current));
+
+      try {
+        const result = await updateSubtaskApi(subtaskId, { status });
+
+        if (!isMountedRef.current) {
+          return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+        }
+
+        if (!result.ok) {
+          if (result.kind === 'unauthorized') {
+            notifySessionExpired();
+          }
+          return { ok: false, error: result.message, code: result.code };
+        }
+
+        applySubtaskMutation(result.data);
+        resolveActionError(
+          (source) =>
+            source.kind === 'subtask_status' && source.subtaskId === subtaskId,
+        );
+        return { ok: true };
+      } finally {
+        subtaskInFlightRef.current.delete(subtaskId);
+        if (isMountedRef.current) {
+          setSubtaskInFlightIds(new Set(subtaskInFlightRef.current));
+        }
+      }
+    },
+    [applySubtaskMutation, notifySessionExpired, resolveActionError],
+  );
+
+  // Checklist tick from list rows: failures surface in the global toast with retry.
+  const toggleSubtaskFromList = useCallback(
+    async (subtaskId: string, status: SubtaskStatus) => {
+      const result = await updateSubtaskStatus(subtaskId, status);
+      if (!isMountedRef.current || result.ok) {
+        return;
+      }
+      reportActionError(result.error, {
+        kind: 'subtask_status',
+        subtaskId,
+        targetStatus: status,
+      });
+    },
+    [updateSubtaskStatus, reportActionError],
+  );
+
+  const restoreTask = useCallback(
+    async (taskId: string): Promise<MutationResult> => {
+      const result = await restoreTaskApi(taskId);
+
+      if (!isMountedRef.current) {
+        return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
+      }
+
+      if (!result.ok) {
+        if (result.kind === 'unauthorized') {
+          notifySessionExpired();
+        }
+        return { ok: false, error: result.message, code: result.code };
+      }
+
+      const restored = result.data;
+      setDataset((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((task) =>
+          task.id === restored.id ? restored : task,
+        ),
+      }));
+      return { ok: true };
+    },
+    [notifySessionExpired],
+  );
 
   const toggleTaskCompletion = useCallback(
     async (taskId: string) => {
@@ -859,8 +1176,15 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       void loadSnapshot(hasLoadedOnceRef.current ? 'refresh' : 'initial');
       return;
     }
+    if (current.source.kind === 'subtask_status') {
+      void toggleSubtaskFromList(
+        current.source.subtaskId,
+        current.source.targetStatus,
+      );
+      return;
+    }
     void toggleTaskCompletion(current.source.taskId);
-  }, [loadSnapshot, toggleTaskCompletion]);
+  }, [loadSnapshot, toggleSubtaskFromList, toggleTaskCompletion]);
 
   const handleSelectTab = useCallback((tab: TaskFilterTab) => {
     setActiveKpiFilter(null);
@@ -907,9 +1231,44 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     void loadSnapshot(hasLoadedOnceRef.current ? 'refresh' : 'initial');
   }, [loadSnapshot]);
 
+  const availableBusinessYears = useMemo(
+    () =>
+      buildAvailableBusinessYears(
+        dataset.folders,
+        dataset.tasks,
+        dataset.events,
+        today,
+      ),
+    [dataset.folders, dataset.tasks, dataset.events, today],
+  );
+
+  const priorBusinessYear = useMemo(() => Number(today.slice(0, 4)) - 1, [today]);
+
+  const priorYearOverdueCount = useMemo(
+    () => countPriorYearOverdueTasks(dataset.tasks, today, selectedBusinessYear),
+    [dataset.tasks, today, selectedBusinessYear],
+  );
+
+  const yearFiltered = useMemo(
+    () =>
+      filterDataByBusinessYear(
+        dataset.folders,
+        dataset.tasks,
+        dataset.events,
+        selectedBusinessYear,
+      ),
+    [dataset.folders, dataset.tasks, dataset.events, selectedBusinessYear],
+  );
+
+  // Subtasks inherit their parent's business year; cancelled parents are already excluded from yearFiltered.tasks.
+  const yearSubtasks = useMemo(() => {
+    const visibleTaskIds = new Set(yearFiltered.tasks.map((task) => task.id));
+    return dataset.subtasks.filter((subtask) => visibleTaskIds.has(subtask.taskId));
+  }, [dataset.subtasks, yearFiltered.tasks]);
+
   const kpiMetrics = useMemo(
-    () => computeKpiMetrics(dataset.tasks, today),
-    [dataset.tasks, today],
+    () => computeKpiMetrics(yearFiltered.tasks, today, yearSubtasks),
+    [yearFiltered.tasks, yearSubtasks, today],
   );
 
   const folderLabelMap = useMemo(
@@ -932,21 +1291,42 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     [dataset.folders],
   );
 
-  const visibleTasks = useMemo(
+  const visibleUnits = useMemo<TaskDisplayUnit[]>(
     () =>
-      filterAndSortTasks(
-        dataset.tasks,
+      filterAndSortTaskDisplayUnits(
+        yearFiltered.tasks,
+        yearSubtasks,
         today,
         activeTab,
         activeKpiFilter,
         sortBy,
       ),
-    [dataset.tasks, today, activeTab, activeKpiFilter, sortBy],
+    [yearFiltered.tasks, yearSubtasks, today, activeTab, activeKpiFilter, sortBy],
   );
 
   const folderProgress = useMemo(
-    () => computeFolderProgress(dataset.folders, dataset.tasks, today),
-    [dataset.folders, dataset.tasks, today],
+    () =>
+      computeFolderProgress(
+        yearFiltered.folders,
+        yearFiltered.tasks,
+        yearFiltered.events,
+        today,
+        yearSubtasks,
+      ),
+    [yearFiltered.folders, yearFiltered.tasks, yearFiltered.events, yearSubtasks, today],
+  );
+
+  // Full folder progress tree (for Drawer lookup even if year filter hides a folder)
+  const allFolderProgress = useMemo(
+    () =>
+      computeFolderProgress(
+        dataset.folders,
+        yearFiltered.tasks,
+        yearFiltered.events,
+        today,
+        yearSubtasks,
+      ),
+    [dataset.folders, yearFiltered.tasks, yearFiltered.events, yearSubtasks, today],
   );
 
   const calendarDays = useMemo(
@@ -955,26 +1335,36 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         weekStartMonday,
         today,
         selectedDate,
-        dataset.tasks,
-        dataset.events,
+        yearFiltered.tasks,
+        yearFiltered.events,
+        yearSubtasks,
       ),
-    [weekStartMonday, today, selectedDate, dataset.tasks, dataset.events],
+    [
+      weekStartMonday,
+      today,
+      selectedDate,
+      yearFiltered.tasks,
+      yearFiltered.events,
+      yearSubtasks,
+    ],
   );
 
   const agendaItems = useMemo(
     () =>
       buildAgendaItems(
-        dataset.tasks,
-        dataset.events,
+        yearFiltered.tasks,
+        yearFiltered.events,
         folderLabelMap,
         today,
         selectedDate,
         weekStartMonday,
         agendaScope,
+        yearSubtasks,
       ),
     [
-      dataset.tasks,
-      dataset.events,
+      yearFiltered.tasks,
+      yearFiltered.events,
+      yearSubtasks,
       folderLabelMap,
       today,
       selectedDate,
@@ -986,17 +1376,19 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   const totalWeekAgendaCount = useMemo(
     () =>
       buildAgendaItems(
-        dataset.tasks,
-        dataset.events,
+        yearFiltered.tasks,
+        yearFiltered.events,
         folderLabelMap,
         today,
         selectedDate,
         weekStartMonday,
         'full_week',
+        yearSubtasks,
       ).length,
     [
-      dataset.tasks,
-      dataset.events,
+      yearFiltered.tasks,
+      yearFiltered.events,
+      yearSubtasks,
       folderLabelMap,
       today,
       selectedDate,
@@ -1006,12 +1398,15 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
   const actionError = actionErrorRecord?.message ?? null;
   const actionErrorId = actionErrorRecord?.id ?? null;
+  const activeErrorSource = actionErrorRecord?.source ?? null;
   const isRetryingActionError =
-    actionErrorRecord === null
+    activeErrorSource === null
       ? false
-      : actionErrorRecord.source.kind === 'refresh'
+      : activeErrorSource.kind === 'refresh'
         ? isRefreshing
-        : togglingTaskIds.has(actionErrorRecord.source.taskId);
+        : activeErrorSource.kind === 'subtask_status'
+          ? subtaskInFlightIds.has(activeErrorSource.subtaskId)
+          : togglingTaskIds.has(activeErrorSource.taskId);
   const dashboardFeedback = dashboardFeedbackRecord?.feedback ?? null;
   const dashboardFeedbackId = dashboardFeedbackRecord?.id ?? null;
 
@@ -1024,15 +1419,23 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     actionErrorId,
     isRetryingActionError,
     togglingTaskIds,
+    selectedBusinessYear,
+    availableBusinessYears,
+    priorBusinessYear,
+    priorYearOverdueCount,
     allFolders: dataset.folders,
-    allTasks: dataset.tasks,
-    allEvents: dataset.events,
+    allTasks: yearFiltered.tasks,
+    allUnfilteredTasks: dataset.tasks,
+    allEvents: yearFiltered.events,
+    allUnfilteredEvents: dataset.events,
     kpiMetrics,
     folderLabelMap,
     folderOptions,
     rootFolderOptions,
     validFolderIds,
-    visibleTasks,
+    visibleUnits,
+    allSubtasks: dataset.subtasks,
+    subtaskInFlightIds,
     activeTab,
     activeKpiFilter,
     sortBy,
@@ -1043,14 +1446,22 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     agendaItems,
     totalWeekAgendaCount,
     folderProgress,
+    allFolderProgress,
     dashboardFeedback,
     dashboardFeedbackId,
     setSortBy,
     setAgendaScope,
+    handleSelectBusinessYear,
     createFolder,
     updateFolder,
+    completeFolder,
+    reopenFolder,
     createTask,
     updateTask,
+    createSubtask,
+    updateSubtaskStatus,
+    toggleSubtaskFromList,
+    restoreTask,
     createEvent,
     updateEvent,
     dismissDashboardFeedback,

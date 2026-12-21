@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import {
+  Calendar,
   CheckCircle2,
   FolderClosed,
   Lock,
@@ -9,6 +10,7 @@ import {
   Pencil,
   RotateCcw,
   X,
+  XCircle,
 } from 'lucide-react';
 import { EVENT_STATUS_LABEL } from '../selectors/dashboardSelectors';
 import type {
@@ -32,10 +34,12 @@ import {
 } from '../utils/useAnimatedPresence';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { EventDateTimeInputCard } from './EventDateTimeInputCard';
-import { TaskFolderField } from './TaskFormFields';
+import { BusinessYearField, TaskFolderField } from './TaskFormFields';
 
 interface EventDetailDrawerProps {
   eventItem: CalendarEvent;
+  availableBusinessYears: number[];
+  isFolderClosed?: boolean;
   folderOptions: FolderSelectOption[];
   folderLabelMap: Record<string, string>;
   validFolderIds: Set<string>;
@@ -50,6 +54,7 @@ type PendingDiscardAction = { type: 'close' } | { type: 'cancel_edit' };
 const EVENT_STATUS_BADGE_STYLE: Record<EventStatus, string> = {
   scheduled: 'bg-blue-50 text-[#2563EB] border-blue-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  cancelled: 'bg-slate-100 text-slate-700 border-slate-300',
 };
 
 const FOCUSABLE_SELECTOR =
@@ -57,6 +62,8 @@ const FOCUSABLE_SELECTOR =
 
 export function EventDetailDrawer({
   eventItem,
+  availableBusinessYears,
+  isFolderClosed = false,
   folderOptions,
   folderLabelMap,
   validFolderIds,
@@ -77,6 +84,9 @@ export function EventDetailDrawer({
   );
   const [endTime, setEndTime] = useState<string>(eventItem.endTime ?? '09:00');
   const [folderId, setFolderId] = useState<string>(eventItem.folderId ?? '');
+  const [businessYear, setBusinessYear] = useState<number>(
+    eventItem.businessYear,
+  );
   const [location, setLocation] = useState<string>(eventItem.location);
   const [notes, setNotes] = useState<string>(eventItem.notes);
 
@@ -86,6 +96,7 @@ export function EventDetailDrawer({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] =
     useState<PendingDiscardAction | null>(null);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isSubmittingRef = useRef(false);
@@ -94,9 +105,11 @@ export function EventDetailDrawer({
   const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelConfirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const keepEventButtonRef = useRef<HTMLButtonElement | null>(null);
 
   if (pendingAction !== null) {
     lastPendingActionRef.current = pendingAction;
@@ -120,6 +133,14 @@ export function EventDetailDrawer({
     onExited: handleConfirmDialogExited,
   });
 
+  const cancelConfirmPresence = useAnimatedPresence({
+    isOpen: showCancelConfirm && !isExiting,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    enterAnimationName: 'pcc-dialog-enter',
+    exitAnimationName: 'pcc-dialog-exit',
+  });
+
   const activePendingAction = pendingAction ?? lastPendingActionRef.current;
 
   useEffect(() => {
@@ -130,6 +151,8 @@ export function EventDetailDrawer({
   }, []);
 
   const isCompleted = eventItem.status === 'completed';
+  const isCancelled = eventItem.status === 'cancelled';
+  const isTimeLocked = isCompleted || isCancelled;
   const trimmedTitle = title.trim();
   const normalizedFolderId = folderId === '' ? null : folderId;
   const normalizedLocation = location.trim();
@@ -138,13 +161,13 @@ export function EventDetailDrawer({
   const resolvedEndTime = isAllDay ? null : endTime;
 
   const isTitleValid = trimmedTitle.length > 0;
-  const isDateValid = isCompleted || isValidIsoDateString(date);
+  const isDateValid = isTimeLocked || isValidIsoDateString(date);
   const isTimeFormatValid =
-    isCompleted ||
+    isTimeLocked ||
     isAllDay ||
     (isValidTime24h(startTime) && isValidTime24h(endTime));
   const isTimeRangeValid =
-    isCompleted ||
+    isTimeLocked ||
     isAllDay ||
     (isTimeFormatValid && isEndTimeAfterStartTime(startTime, endTime));
   const isFolderValid =
@@ -159,7 +182,7 @@ export function EventDetailDrawer({
     if (trimmedTitle !== eventItem.title) {
       return true;
     }
-    if (!isCompleted) {
+    if (!isTimeLocked) {
       if (date !== eventItem.date) {
         return true;
       }
@@ -178,6 +201,9 @@ export function EventDetailDrawer({
     if (normalizedFolderId !== eventItem.folderId) {
       return true;
     }
+    if (businessYear !== eventItem.businessYear) {
+      return true;
+    }
     if (normalizedLocation !== eventItem.location) {
       return true;
     }
@@ -187,7 +213,7 @@ export function EventDetailDrawer({
     return false;
   }, [
     isEditing,
-    isCompleted,
+    isTimeLocked,
     trimmedTitle,
     eventItem.title,
     date,
@@ -200,6 +226,8 @@ export function EventDetailDrawer({
     eventItem.endTime,
     normalizedFolderId,
     eventItem.folderId,
+    businessYear,
+    eventItem.businessYear,
     normalizedLocation,
     eventItem.location,
     normalizedNotes,
@@ -212,14 +240,14 @@ export function EventDetailDrawer({
       : null;
 
   const dateError =
-    !isCompleted && !isDateValid && (dateTouched || date !== eventItem.date)
+    !isTimeLocked && !isDateValid && (dateTouched || date !== eventItem.date)
       ? 'Vui lòng chọn ngày diễn ra hợp lệ (định dạng YYYY-MM-DD).'
       : null;
 
   const folderError = !isFolderValid ? 'Hồ sơ được chọn không tồn tại.' : null;
 
   const timeError = useMemo(() => {
-    if (isCompleted || isAllDay) {
+    if (isTimeLocked || isAllDay) {
       return null;
     }
     const timeChanged =
@@ -237,7 +265,7 @@ export function EventDetailDrawer({
     }
     return null;
   }, [
-    isCompleted,
+    isTimeLocked,
     isAllDay,
     timeTouched,
     startTime,
@@ -260,6 +288,7 @@ export function EventDetailDrawer({
     setStartTime(eventItem.startTime ?? '08:00');
     setEndTime(eventItem.endTime ?? '09:00');
     setFolderId(eventItem.folderId ?? '');
+    setBusinessYear(eventItem.businessYear);
     setLocation(eventItem.location);
     setNotes(eventItem.notes);
     setTitleTouched(false);
@@ -269,7 +298,7 @@ export function EventDetailDrawer({
   }, [eventItem]);
 
   const startEditing = () => {
-    if (isSubmittingRef.current) {
+    if (isSubmittingRef.current || isFolderClosed) {
       return;
     }
     resetDraftFromEvent();
@@ -333,8 +362,24 @@ export function EventDetailDrawer({
   }, [pendingAction]);
 
   useEffect(() => {
+    if (!showCancelConfirm) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      keepEventButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [showCancelConfirm]);
+
+  useEffect(() => {
     const getActiveTrapContainer = (): HTMLElement | null =>
-      confirmPresence.isMounted ? confirmDialogRef.current : drawerRef.current;
+      confirmPresence.isMounted
+        ? confirmDialogRef.current
+        : cancelConfirmPresence.isMounted
+          ? cancelConfirmDialogRef.current
+          : drawerRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -345,6 +390,8 @@ export function EventDetailDrawer({
         if (pendingAction !== null) {
           confirmExitReasonRef.current = 'continue';
           setPendingAction(null);
+        } else if (showCancelConfirm) {
+          setShowCancelConfirm(false);
         } else {
           requestAction({ type: 'close' });
         }
@@ -406,13 +453,25 @@ export function EventDetailDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
+  }, [
+    pendingAction,
+    confirmPresence.isMounted,
+    showCancelConfirm,
+    cancelConfirmPresence.isMounted,
+    isExiting,
+    requestAction,
+  ]);
 
   const handleQuickStatusChange = async (nextStatus: EventStatus) => {
-    if (isSubmittingRef.current || nextStatus === eventItem.status) {
+    if (
+      isSubmittingRef.current ||
+      isFolderClosed ||
+      nextStatus === eventItem.status
+    ) {
       return;
     }
 
+    setShowCancelConfirm(false);
     setSubmitError(null);
     isSubmittingRef.current = true;
     setIsSubmitting(true);
@@ -428,6 +487,7 @@ export function EventDetailDrawer({
       notes: eventItem.notes,
       status: nextStatus,
       folderId: eventItem.folderId,
+      businessYear: eventItem.businessYear,
     });
 
     if (!isMountedRef.current) {
@@ -466,14 +526,15 @@ export function EventDetailDrawer({
 
     const result = await onSave(eventItem.id, {
       title: trimmedTitle,
-      date: isCompleted ? eventItem.date : date,
-      isAllDay: isCompleted ? eventItem.isAllDay : isAllDay,
-      startTime: isCompleted ? eventItem.startTime : resolvedStartTime,
-      endTime: isCompleted ? eventItem.endTime : resolvedEndTime,
+      date: isTimeLocked ? eventItem.date : date,
+      isAllDay: isTimeLocked ? eventItem.isAllDay : isAllDay,
+      startTime: isTimeLocked ? eventItem.startTime : resolvedStartTime,
+      endTime: isTimeLocked ? eventItem.endTime : resolvedEndTime,
       location: normalizedLocation,
       notes: normalizedNotes,
       status: eventItem.status,
       folderId: normalizedFolderId,
+      businessYear,
     });
 
     if (!isMountedRef.current) {
@@ -532,6 +593,7 @@ export function EventDetailDrawer({
         if (
           event.target === event.currentTarget &&
           !confirmPresence.isMounted &&
+          !cancelConfirmPresence.isMounted &&
           !isExiting
         ) {
           requestAction({ type: 'close' });
@@ -594,6 +656,18 @@ export function EventDetailDrawer({
                 </div>
               )}
 
+              {isFolderClosed && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2 text-[13px] text-emerald-900 leading-relaxed">
+                  <Lock
+                    className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Sự kiện thuộc hồ sơ đã kết thúc (chỉ đọc). Hãy mở lại hồ sơ trước khi thay đổi.
+                  </span>
+                </div>
+              )}
+
               <div className="min-w-0">
                 <label
                   htmlFor="detail-event-title"
@@ -643,7 +717,7 @@ export function EventDetailDrawer({
                 dateError={dateError}
                 timeError={timeError}
                 disabled={isSubmitting}
-                isTimeLocked={isCompleted}
+                isTimeLocked={isTimeLocked}
                 onToggleAllDay={() => {
                   setIsAllDay((prev) => !prev);
                   setTimeTouched(false);
@@ -670,6 +744,14 @@ export function EventDetailDrawer({
                 emptyLabel="Sự kiện độc lập"
                 disabled={isSubmitting}
                 onChangeFolderId={setFolderId}
+              />
+
+              <BusinessYearField
+                id="detail-event-business-year"
+                businessYear={businessYear}
+                availableYears={availableBusinessYears}
+                disabled={isSubmitting}
+                onChangeBusinessYear={setBusinessYear}
               />
 
               <div className="min-w-0">
@@ -748,6 +830,18 @@ export function EventDetailDrawer({
                 </div>
               )}
 
+              {isFolderClosed && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2 text-[13px] text-emerald-900 leading-relaxed">
+                  <Lock
+                    className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Sự kiện thuộc hồ sơ đã kết thúc (chỉ đọc). Hãy mở lại hồ sơ trước khi thay đổi.
+                  </span>
+                </div>
+              )}
+
               {/* Two-column overview: date block (left) + time, badges, title, duration (right) */}
               <div
                 data-testid="detail-event-datetime-card"
@@ -786,7 +880,11 @@ export function EventDetailDrawer({
 
                   <h3
                     className={`mt-1.5 text-[18px] font-semibold leading-[1.35] break-words ${
-                      isCompleted ? 'text-slate-600' : 'text-slate-900'
+                      isCancelled
+                        ? 'line-through text-slate-500'
+                        : isCompleted
+                          ? 'text-slate-600'
+                          : 'text-slate-900'
                     }`}
                   >
                     {eventItem.title}
@@ -801,7 +899,7 @@ export function EventDetailDrawer({
                     </p>
                   )}
 
-                  {isCompleted && (
+                  {isTimeLocked && (
                     <p className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium leading-[1.4] text-slate-600">
                       <Lock
                         className="w-3.5 h-3.5 text-slate-500 shrink-0"
@@ -843,6 +941,10 @@ export function EventDetailDrawer({
                 <p className="mt-1.5 text-[15px] font-medium leading-[1.5] text-slate-900 break-words">
                   {linkedFolderLabel}
                 </p>
+                <p className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-slate-600 tabular-nums">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  <span>Năm nghiệp vụ: {eventItem.businessYear}</span>
+                </p>
               </div>
 
               <div className="pt-4 border-t border-slate-200/80 min-w-0">
@@ -863,6 +965,24 @@ export function EventDetailDrawer({
                   </p>
                 )}
               </div>
+
+              {!isCancelled && !isFolderClosed && (
+                <div className="pt-4 border-t border-slate-200/80">
+                  <button
+                    type="button"
+                    data-testid="event-cancel-button"
+                    disabled={isSubmitting || isExiting}
+                    onClick={() => {
+                      setSubmitError(null);
+                      setShowCancelConfirm(true);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-red-50/70 hover:border-red-200 hover:text-red-700 active:bg-red-100/70 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-600 transition-colors pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  >
+                    <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Hủy sự kiện (không diễn ra)</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div
@@ -871,11 +991,23 @@ export function EventDetailDrawer({
                 paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
               }}
             >
-              {isCompleted ? (
+              {isCancelled ? (
+                <button
+                  type="button"
+                  data-testid="event-restore-button"
+                  onClick={() => void handleQuickStatusChange('scheduled')}
+                  disabled={isSubmitting || isExiting || isFolderClosed}
+                  aria-label="Khôi phục sự kiện về Đã lên lịch"
+                  className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-[#2563EB] bg-white hover:bg-blue-50 active:bg-blue-100/80 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-[#2563EB] whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  <RotateCcw className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+                  <span>{isSubmitting ? 'Đang lưu...' : 'Khôi phục'}</span>
+                </button>
+              ) : isCompleted ? (
                 <button
                   type="button"
                   onClick={() => void handleQuickStatusChange('scheduled')}
-                  disabled={isSubmitting || isExiting}
+                  disabled={isSubmitting || isExiting || isFolderClosed}
                   aria-label="Mở lại sự kiện"
                   className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-[#2563EB] bg-white hover:bg-blue-50 active:bg-blue-100/80 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-[#2563EB] whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                 >
@@ -886,7 +1018,7 @@ export function EventDetailDrawer({
                 <button
                   type="button"
                   onClick={() => void handleQuickStatusChange('completed')}
-                  disabled={isSubmitting || isExiting}
+                  disabled={isSubmitting || isExiting || isFolderClosed}
                   className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700"
                 >
                   <CheckCircle2 className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
@@ -897,12 +1029,69 @@ export function EventDetailDrawer({
               <button
                 type="button"
                 onClick={startEditing}
-                disabled={isSubmitting || isExiting}
+                disabled={isSubmitting || isExiting || isFolderClosed}
                 className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
               >
                 <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
                 <span>Chỉnh sửa</span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {cancelConfirmPresence.isMounted && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              cancelConfirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : cancelConfirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
+            <div
+              ref={cancelConfirmDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="event-cancel-confirm-title"
+              onAnimationEnd={cancelConfirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                cancelConfirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : cancelConfirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
+            >
+              <h3
+                id="event-cancel-confirm-title"
+                className="text-[15px] font-semibold text-slate-900"
+              >
+                Xác nhận hủy sự kiện?
+              </h3>
+              <p className="mt-1.5 text-[13px] text-slate-600 leading-relaxed">
+                Sự kiện sẽ chuyển sang trạng thái Đã hủy (không diễn ra), được bảo toàn trong lịch sử và không còn chặn kết thúc hồ sơ chuyên đề.
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  ref={keepEventButtonRef}
+                  type="button"
+                  disabled={cancelConfirmPresence.state === 'EXITING'}
+                  onClick={() => setShowCancelConfirm(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  Giữ lại
+                </button>
+                <button
+                  type="button"
+                  data-testid="event-cancel-confirm-submit"
+                  disabled={cancelConfirmPresence.state === 'EXITING'}
+                  onClick={() => void handleQuickStatusChange('cancelled')}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                >
+                  Xác nhận hủy
+                </button>
+              </div>
             </div>
           </div>
         )}

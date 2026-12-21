@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import {
+  Calendar,
   CalendarClock,
+  Check,
   CheckSquare,
+  ChevronDown,
   FolderClosed,
   Lock,
   LogOut,
@@ -10,14 +13,21 @@ import {
   RefreshCw,
   ShieldOff,
 } from 'lucide-react';
-import type { IsoDateString } from '../types/dashboard';
+import type { BusinessYearFilter, IsoDateString } from '../types/dashboard';
 import { formatVietnameseFullDate } from '../utils/dateUtils';
+
+export type DashboardViewMode = 'overview' | 'report';
 
 interface DashboardHeaderProps {
   today: IsoDateString;
+  viewMode: DashboardViewMode;
+  onChangeViewMode: (mode: DashboardViewMode) => void;
+  selectedBusinessYear: BusinessYearFilter;
+  availableBusinessYears: number[];
   createButtonRef: RefObject<HTMLButtonElement | null>;
   isRefreshing?: boolean;
   isCreateDisabled?: boolean;
+  onSelectBusinessYear: (year: BusinessYearFilter) => void;
   onRefresh: () => void;
   onOpenCreateTask: () => void;
   onOpenCreateFolder: () => void;
@@ -46,9 +56,14 @@ const CREATE_MENU_ITEMS = [
 
 export function DashboardHeader({
   today,
+  viewMode,
+  onChangeViewMode,
+  selectedBusinessYear,
+  availableBusinessYears,
   createButtonRef,
   isRefreshing = false,
   isCreateDisabled = false,
+  onSelectBusinessYear,
   onRefresh,
   onOpenCreateTask,
   onOpenCreateFolder,
@@ -58,11 +73,13 @@ export function DashboardHeader({
 }: DashboardHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isSessionMenuOpen, setIsSessionMenuOpen] = useState(false);
+  const [isYearMenuOpen, setIsYearMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const sessionMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const yearMenuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isMenuOpen && !isSessionMenuOpen) {
+    if (!isMenuOpen && !isSessionMenuOpen && !isYearMenuOpen) {
       return;
     }
 
@@ -82,12 +99,20 @@ export function DashboardHeader({
       ) {
         setIsSessionMenuOpen(false);
       }
+      if (
+        isYearMenuOpen &&
+        yearMenuContainerRef.current &&
+        !yearMenuContainerRef.current.contains(target)
+      ) {
+        setIsYearMenuOpen(false);
+      }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsMenuOpen(false);
         setIsSessionMenuOpen(false);
+        setIsYearMenuOpen(false);
       }
     };
 
@@ -97,7 +122,7 @@ export function DashboardHeader({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isMenuOpen, isSessionMenuOpen]);
+  }, [isMenuOpen, isSessionMenuOpen, isYearMenuOpen]);
 
   const handleRefreshClick = () => {
     if (isRefreshing) {
@@ -120,20 +145,159 @@ export function DashboardHeader({
   };
 
   return (
-    <header className="flex items-start sm:items-center justify-between gap-3">
+    <header className="flex flex-wrap items-start sm:items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase leading-none">
           PERSONAL COMMAND CENTER
         </p>
         <h1 className="mt-1 text-[22px] sm:text-[24px] font-bold tracking-tight text-slate-900 leading-tight">
-          Tổng quan công việc
+          {viewMode === 'report' ? 'Báo cáo công việc' : 'Tổng quan công việc'}
         </h1>
         <p className="mt-0.5 text-[13px] font-medium text-slate-500 tabular-nums">
           {formatVietnameseFullDate(today)}
         </p>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 pt-0.5 sm:pt-0">
+      <div className="flex flex-wrap items-center gap-2 shrink-0 pt-0.5 sm:pt-0">
+        <div
+          role="group"
+          aria-label="Chế độ xem"
+          className="inline-flex rounded-xl bg-slate-200/70 p-1 gap-1"
+        >
+          {(
+            [
+              { key: 'overview', label: 'Tổng quan' },
+              { key: 'report', label: 'Báo cáo' },
+            ] as const
+          ).map((mode) => {
+            const active = viewMode === mode.key;
+            return (
+              <button
+                key={mode.key}
+                type="button"
+                aria-pressed={active}
+                data-testid={`view-mode-${mode.key}`}
+                onClick={() => onChangeViewMode(mode.key)}
+                className={`min-h-[44px] min-w-[84px] px-3.5 rounded-lg text-[13.5px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {mode.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className={`relative ${viewMode === 'report' ? 'hidden' : ''}`}
+          ref={yearMenuContainerRef}
+        >
+          <button
+            type="button"
+            data-testid="business-year-filter-button"
+            disabled={isCreateDisabled}
+            onClick={() => {
+              setIsMenuOpen(false);
+              setIsSessionMenuOpen(false);
+              setIsYearMenuOpen((prev) => !prev);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={isYearMenuOpen}
+            aria-label="Lọc theo năm nghiệp vụ"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl bg-white border border-slate-200/90 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 shrink-0"
+          >
+            <Calendar
+              className="w-4 h-4 text-[#2563EB] shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              {selectedBusinessYear === 'all'
+                ? 'Tất cả năm'
+                : `Năm ${selectedBusinessYear}`}
+            </span>
+            <ChevronDown
+              className="w-3.5 h-3.5 text-slate-500 shrink-0"
+              aria-hidden="true"
+            />
+          </button>
+
+          {isYearMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Chọn năm nghiệp vụ"
+              className="absolute right-0 mt-2 w-48 rounded-xl bg-white border border-slate-200 shadow-lg shadow-slate-900/5 py-1.5 z-30"
+            >
+              <div className="px-3 py-1.5 border-b border-slate-100">
+                <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  Năm nghiệp vụ
+                </p>
+              </div>
+              <div className="py-1 max-h-64 overflow-y-auto">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selectedBusinessYear === 'all'}
+                  onClick={() => {
+                    setIsYearMenuOpen(false);
+                    onSelectBusinessYear('all');
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left text-[13.5px] text-slate-800 hover:bg-blue-50/70 active:bg-blue-100/60 cursor-pointer transition-colors"
+                >
+                  <span
+                    className={
+                      selectedBusinessYear === 'all'
+                        ? 'font-semibold text-[#2563EB]'
+                        : 'font-medium text-slate-800'
+                    }
+                  >
+                    Tất cả các năm
+                  </span>
+                  {selectedBusinessYear === 'all' && (
+                    <Check
+                      className="w-4 h-4 text-[#2563EB] shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+                {availableBusinessYears.map((year) => {
+                  const isSelected = selectedBusinessYear === year;
+                  return (
+                    <button
+                      key={year}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        setIsYearMenuOpen(false);
+                        onSelectBusinessYear(year);
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left text-[13.5px] tabular-nums text-slate-800 hover:bg-blue-50/70 active:bg-blue-100/60 cursor-pointer transition-colors"
+                    >
+                      <span
+                        className={
+                          isSelected
+                            ? 'font-semibold text-[#2563EB]'
+                            : 'font-medium text-slate-800'
+                        }
+                      >
+                        Năm {year}
+                      </span>
+                      {isSelected && (
+                        <Check
+                          className="w-4 h-4 text-[#2563EB] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={handleRefreshClick}
@@ -157,6 +321,7 @@ export function DashboardHeader({
               type="button"
               onClick={() => {
                 setIsMenuOpen(false);
+                setIsYearMenuOpen(false);
                 setIsSessionMenuOpen((prev) => !prev);
               }}
               aria-label="Phiên đăng nhập và đăng xuất"
@@ -242,6 +407,7 @@ export function DashboardHeader({
             disabled={isCreateDisabled}
             onClick={() => {
               setIsSessionMenuOpen(false);
+              setIsYearMenuOpen(false);
               setIsMenuOpen((prev) => !prev);
             }}
             aria-haspopup="menu"

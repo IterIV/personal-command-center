@@ -3,15 +3,19 @@ import { KPI_FILTER_LABEL } from '../selectors/dashboardSelectors';
 import type {
   IsoDateString,
   KpiFilterKey,
+  SubtaskStatus,
   Task,
+  TaskDisplayUnit,
   TaskFilterTab,
   TaskSortOption,
+  TaskSubtask,
 } from '../types/dashboard';
 import { TaskFilters } from './TaskFilters';
-import { TaskRow } from './TaskRow';
+import { SubtaskRow, TaskRow } from './TaskRow';
 
 interface TaskPanelProps {
-  tasks: Task[];
+  units: TaskDisplayUnit[];
+  subtasksByTaskId: Map<string, TaskSubtask[]>;
   totalTaskCount?: number;
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
@@ -19,15 +23,18 @@ interface TaskPanelProps {
   activeKpiFilter: KpiFilterKey | null;
   sortBy: TaskSortOption;
   togglingTaskIds?: ReadonlySet<string>;
+  subtaskInFlightIds?: ReadonlySet<string>;
   onSelectTab: (tab: TaskFilterTab) => void;
   onClearKpiFilter: () => void;
   onChangeSort: (sort: TaskSortOption) => void;
   onToggleTaskComplete: (taskId: string) => void;
+  onToggleSubtask: (subtaskId: string, nextStatus: SubtaskStatus) => void;
   onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
 }
 
 export function TaskPanel({
-  tasks,
+  units,
+  subtasksByTaskId,
   totalTaskCount,
   folderLabelMap,
   today,
@@ -35,10 +42,12 @@ export function TaskPanel({
   activeKpiFilter,
   sortBy,
   togglingTaskIds,
+  subtaskInFlightIds,
   onSelectTab,
   onClearKpiFilter,
   onChangeSort,
   onToggleTaskComplete,
+  onToggleSubtask,
   onSelectTask,
 }: TaskPanelProps) {
   const handleToggleSort = () => {
@@ -56,7 +65,7 @@ export function TaskPanel({
             Công việc
           </h2>
           <span className="text-[12.5px] font-medium text-slate-400 tabular-nums">
-            {tasks.length} mục
+            {units.length} mục
           </span>
         </div>
 
@@ -100,7 +109,7 @@ export function TaskPanel({
         </div>
       )}
 
-      {tasks.length === 0 ? (
+      {units.length === 0 ? (
         <div className="py-10 text-center">
           <p className="text-[14px] font-medium text-slate-600">
             {totalTaskCount === 0
@@ -115,17 +124,31 @@ export function TaskPanel({
         </div>
       ) : (
         <ul className="mt-2 divide-y divide-slate-100">
-          {tasks.map((task) => {
+          {units.map((unit) => {
+            const task = unit.task;
             const folderLabel =
               task.folderId !== null
                 ? (folderLabelMap[task.folderId] ?? 'Công việc độc lập')
                 : 'Công việc độc lập';
+            if (unit.kind === 'subtask' && unit.subtask !== undefined) {
+              return (
+                <SubtaskRow
+                  key={unit.unitKey}
+                  unit={unit}
+                  today={today}
+                  isUpdating={subtaskInFlightIds?.has(unit.subtask.id) ?? false}
+                  onToggleSubtask={onToggleSubtask}
+                  onSelectTask={onSelectTask}
+                />
+              );
+            }
             return (
               <TaskRow
-                key={task.id}
+                key={unit.unitKey}
                 task={task}
                 folderLabel={folderLabel}
                 today={today}
+                subtasks={subtasksByTaskId.get(task.id) ?? []}
                 isToggling={togglingTaskIds?.has(task.id) ?? false}
                 onToggleComplete={onToggleTaskComplete}
                 onSelectTask={onSelectTask}

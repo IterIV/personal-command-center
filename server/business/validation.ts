@@ -1,12 +1,16 @@
 import type {
   CreateEventPayload,
   CreateFolderPayload,
+  CreateSubtaskPayload,
   CreateTaskPayload,
   EventStatus,
+  FolderType,
+  SubtaskStatus,
   TaskPriority,
   TaskStatus,
   UpdateEventPayload,
   UpdateFolderPayload,
+  UpdateSubtaskPayload,
   UpdateTaskPayload,
 } from './types.ts';
 
@@ -15,10 +19,20 @@ const UUID_REGEX =
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_24H_REGEX = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
 
+const MIN_BUSINESS_YEAR = 2000;
+const MAX_BUSINESS_YEAR = 2100;
+
+const VALID_FOLDER_TYPES = new Set<FolderType>(['recurring', 'thematic']);
 const VALID_TASK_STATUSES = new Set<TaskStatus>([
   'not_started',
   'in_progress',
   'done',
+  'cancelled',
+]);
+const VALID_SUBTASK_STATUSES = new Set<SubtaskStatus>([
+  'open',
+  'done',
+  'cancelled',
 ]);
 const VALID_TASK_PRIORITIES = new Set<TaskPriority>([
   'urgent',
@@ -26,22 +40,35 @@ const VALID_TASK_PRIORITIES = new Set<TaskPriority>([
   'normal',
   'low',
 ]);
-const VALID_EVENT_STATUSES = new Set<EventStatus>(['scheduled', 'completed']);
+const VALID_EVENT_STATUSES = new Set<EventStatus>([
+  'scheduled',
+  'completed',
+  'cancelled',
+]);
 
 const ALLOWED_CREATE_FOLDER_FIELDS = new Set([
   'name',
   'parentId',
+  'folderType',
+  'businessYear',
   'dueDate',
   'notes',
   'clientRequestId',
 ]);
-const ALLOWED_UPDATE_FOLDER_FIELDS = new Set(['name', 'dueDate', 'notes']);
+const ALLOWED_UPDATE_FOLDER_FIELDS = new Set([
+  'name',
+  'folderType',
+  'businessYear',
+  'dueDate',
+  'notes',
+]);
 
 const ALLOWED_CREATE_TASK_FIELDS = new Set([
   'title',
   'dueDate',
   'priority',
   'folderId',
+  'businessYear',
   'notes',
   'clientRequestId',
 ]);
@@ -51,6 +78,7 @@ const ALLOWED_UPDATE_TASK_FIELDS = new Set([
   'dueDate',
   'priority',
   'folderId',
+  'businessYear',
   'notes',
 ]);
 
@@ -63,6 +91,7 @@ const ALLOWED_CREATE_EVENT_FIELDS = new Set([
   'location',
   'notes',
   'folderId',
+  'businessYear',
   'clientRequestId',
 ]);
 const ALLOWED_UPDATE_EVENT_FIELDS = new Set([
@@ -75,6 +104,22 @@ const ALLOWED_UPDATE_EVENT_FIELDS = new Set([
   'notes',
   'status',
   'folderId',
+  'businessYear',
+]);
+
+const ALLOWED_CREATE_SUBTASK_FIELDS = new Set([
+  'title',
+  'dueDate',
+  'notes',
+  'position',
+  'clientRequestId',
+]);
+const ALLOWED_UPDATE_SUBTASK_FIELDS = new Set([
+  'title',
+  'dueDate',
+  'status',
+  'position',
+  'notes',
 ]);
 
 export type ValidationResult<T> =
@@ -134,6 +179,15 @@ export function isValidTime24h(value: unknown): value is string {
   return typeof value === 'string' && TIME_24H_REGEX.test(value);
 }
 
+export function isValidBusinessYear(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_BUSINESS_YEAR &&
+    value <= MAX_BUSINESS_YEAR
+  );
+}
+
 function parseOptionalNullableUuid(
   value: unknown,
   fieldLabel: string,
@@ -159,6 +213,39 @@ function parseOptionalNullableDate(
     return {
       ok: false,
       error: `${fieldLabel} phải có định dạng YYYY-MM-DD hợp lệ hoặc null.`,
+    };
+  }
+  return { ok: true, value };
+}
+
+function parseOptionalBusinessYear(
+  value: unknown,
+): ValidationResult<number | undefined> {
+  if (value === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (!isValidBusinessYear(value)) {
+    return {
+      ok: false,
+      error: `Năm nghiệp vụ phải là số nguyên từ ${MIN_BUSINESS_YEAR} đến ${MAX_BUSINESS_YEAR}.`,
+    };
+  }
+  return { ok: true, value };
+}
+
+function parseOptionalNullableBusinessYear(
+  value: unknown,
+): ValidationResult<number | null | undefined> {
+  if (value === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (value === null) {
+    return { ok: true, value: null };
+  }
+  if (!isValidBusinessYear(value)) {
+    return {
+      ok: false,
+      error: `Năm nghiệp vụ phải là số nguyên từ ${MIN_BUSINESS_YEAR} đến ${MAX_BUSINESS_YEAR} hoặc null.`,
     };
   }
   return { ok: true, value };
@@ -227,6 +314,32 @@ export function validateCreateFolderPayload(
     return parentRes;
   }
 
+  const rawFolderType =
+    body.folderType === undefined ? 'recurring' : body.folderType;
+  if (
+    typeof rawFolderType !== 'string' ||
+    !VALID_FOLDER_TYPES.has(rawFolderType as FolderType)
+  ) {
+    return {
+      ok: false,
+      error: 'Loại hồ sơ (folderType) phải là recurring hoặc thematic.',
+    };
+  }
+  const folderType = rawFolderType as FolderType;
+
+  const yearRes = parseOptionalNullableBusinessYear(body.businessYear);
+  if (!yearRes.ok) {
+    return yearRes;
+  }
+  const businessYear = yearRes.value === undefined ? null : yearRes.value;
+
+  if (folderType === 'recurring' && businessYear !== null) {
+    return {
+      ok: false,
+      error: 'Hồ sơ thường xuyên không được gán năm nghiệp vụ cố định (businessYear phải là null).',
+    };
+  }
+
   const dueDateRes = parseOptionalNullableDate(body.dueDate, 'dueDate');
   if (!dueDateRes.ok) {
     return dueDateRes;
@@ -250,6 +363,8 @@ export function validateCreateFolderPayload(
     value: {
       name: nameRes.value,
       parentId: parentRes.value,
+      folderType,
+      businessYear,
       dueDate: dueDateRes.value,
       notes: notesRes.value,
       clientRequestId: reqIdRes.value,
@@ -273,6 +388,36 @@ export function validateUpdateFolderPayload(
     return nameRes;
   }
 
+  let folderType: FolderType | undefined;
+  if (body.folderType !== undefined) {
+    if (
+      typeof body.folderType !== 'string' ||
+      !VALID_FOLDER_TYPES.has(body.folderType as FolderType)
+    ) {
+      return {
+        ok: false,
+        error: 'Loại hồ sơ (folderType) phải là recurring hoặc thematic.',
+      };
+    }
+    folderType = body.folderType as FolderType;
+  }
+
+  const yearRes = parseOptionalNullableBusinessYear(body.businessYear);
+  if (!yearRes.ok) {
+    return yearRes;
+  }
+
+  if (
+    folderType === 'recurring' &&
+    yearRes.value !== undefined &&
+    yearRes.value !== null
+  ) {
+    return {
+      ok: false,
+      error: 'Hồ sơ thường xuyên không được gán năm nghiệp vụ cố định (businessYear phải là null).',
+    };
+  }
+
   const dueDateRes = parseOptionalNullableDate(body.dueDate, 'dueDate');
   if (!dueDateRes.ok) {
     return dueDateRes;
@@ -287,6 +432,8 @@ export function validateUpdateFolderPayload(
     ok: true,
     value: {
       name: nameRes.value,
+      folderType,
+      businessYear: yearRes.value,
       dueDate: dueDateRes.value,
       notes: notesRes.value,
     },
@@ -330,6 +477,11 @@ export function validateCreateTaskPayload(
     return folderIdRes;
   }
 
+  const yearRes = parseOptionalBusinessYear(body.businessYear);
+  if (!yearRes.ok) {
+    return yearRes;
+  }
+
   const notesRes = parseOptionalNotesOrLocation(body.notes, 'Ghi chú', 5000);
   if (!notesRes.ok) {
     return notesRes;
@@ -350,6 +502,7 @@ export function validateCreateTaskPayload(
       dueDate: dueDateRes.value,
       priority: rawPriority as TaskPriority,
       folderId: folderIdRes.value,
+      businessYear: yearRes.value,
       notes: notesRes.value,
       clientRequestId: reqIdRes.value,
     },
@@ -378,7 +531,7 @@ export function validateUpdateTaskPayload(
   ) {
     return {
       ok: false,
-      error: 'Trạng thái phải thuộc tập not_started, in_progress, done.',
+      error: 'Trạng thái phải thuộc tập not_started, in_progress, done, cancelled.',
     };
   }
 
@@ -402,6 +555,11 @@ export function validateUpdateTaskPayload(
     return folderIdRes;
   }
 
+  const yearRes = parseOptionalBusinessYear(body.businessYear);
+  if (!yearRes.ok) {
+    return yearRes;
+  }
+
   const notesRes = parseOptionalNotesOrLocation(body.notes, 'Ghi chú', 5000);
   if (!notesRes.ok) {
     return notesRes;
@@ -415,6 +573,7 @@ export function validateUpdateTaskPayload(
       dueDate: dueDateRes.value,
       priority: body.priority as TaskPriority,
       folderId: folderIdRes.value,
+      businessYear: yearRes.value,
       notes: notesRes.value,
     },
   };
@@ -479,6 +638,11 @@ function validateEventFields(
     return folderIdRes;
   }
 
+  const yearRes = parseOptionalBusinessYear(record.businessYear);
+  if (!yearRes.ok) {
+    return yearRes;
+  }
+
   return {
     ok: true,
     value: {
@@ -490,6 +654,7 @@ function validateEventFields(
       location: locationRes.value,
       notes: notesRes.value,
       folderId: folderIdRes.value,
+      businessYear: yearRes.value,
     },
   };
 }
@@ -544,7 +709,7 @@ export function validateUpdateEventPayload(
   ) {
     return {
       ok: false,
-      error: 'Trạng thái sự kiện phải là scheduled hoặc completed.',
+      error: 'Trạng thái sự kiện phải là scheduled, completed hoặc cancelled.',
     };
   }
 
@@ -560,4 +725,142 @@ export function validateUpdateEventPayload(
       status: body.status as EventStatus,
     },
   };
+}
+
+export function validateCreateSubtaskPayload(
+  body: unknown,
+): ValidationResult<CreateSubtaskPayload> {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Payload phải là đối tượng JSON.' };
+  }
+  const unknownError = rejectUnknownFields(body, ALLOWED_CREATE_SUBTASK_FIELDS);
+  if (unknownError !== null) {
+    return { ok: false, error: unknownError };
+  }
+
+  const titleRes = parseTrimmedRequiredText(body.title, 'Tên công việc con', 300);
+  if (!titleRes.ok) {
+    return titleRes;
+  }
+
+  if (!isValidIsoDate(body.dueDate)) {
+    return {
+      ok: false,
+      error: 'Thời hạn công việc con (dueDate) là bắt buộc và phải đúng định dạng YYYY-MM-DD.',
+    };
+  }
+
+  const notesRes = parseOptionalNotesOrLocation(body.notes, 'Ghi chú', 2000);
+  if (!notesRes.ok) {
+    return notesRes;
+  }
+
+  let position = 0;
+  if (body.position !== undefined) {
+    if (
+      typeof body.position !== 'number' ||
+      !Number.isInteger(body.position) ||
+      body.position < 0
+    ) {
+      return { ok: false, error: 'Thứ tự (position) phải là số nguyên >= 0.' };
+    }
+    position = body.position;
+  }
+
+  const clientRequestId = normalizeUuid(body.clientRequestId);
+  if (clientRequestId === null) {
+    return {
+      ok: false,
+      error: 'clientRequestId là bắt buộc và phải đúng định dạng UUID.',
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      title: titleRes.value,
+      dueDate: body.dueDate,
+      notes: notesRes.value,
+      position,
+      clientRequestId,
+    },
+  };
+}
+
+export function validateUpdateSubtaskPayload(
+  body: unknown,
+): ValidationResult<UpdateSubtaskPayload> {
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Payload phải là đối tượng JSON.' };
+  }
+  const unknownError = rejectUnknownFields(body, ALLOWED_UPDATE_SUBTASK_FIELDS);
+  if (unknownError !== null) {
+    return { ok: false, error: unknownError };
+  }
+
+  const keys = Object.keys(body);
+  if (keys.length === 0) {
+    return {
+      ok: false,
+      error: 'Yêu cầu cập nhật công việc con phải có ít nhất một trường.',
+    };
+  }
+
+  const result: UpdateSubtaskPayload = {};
+
+  if (body.title !== undefined) {
+    const titleRes = parseTrimmedRequiredText(
+      body.title,
+      'Tên công việc con',
+      300,
+    );
+    if (!titleRes.ok) {
+      return titleRes;
+    }
+    result.title = titleRes.value;
+  }
+
+  if (body.dueDate !== undefined) {
+    if (!isValidIsoDate(body.dueDate)) {
+      return {
+        ok: false,
+        error: 'Thời hạn công việc con (dueDate) không được để trống và phải đúng định dạng YYYY-MM-DD.',
+      };
+    }
+    result.dueDate = body.dueDate;
+  }
+
+  if (body.status !== undefined) {
+    if (
+      typeof body.status !== 'string' ||
+      !VALID_SUBTASK_STATUSES.has(body.status as SubtaskStatus)
+    ) {
+      return {
+        ok: false,
+        error: 'Trạng thái công việc con phải là open, done hoặc cancelled.',
+      };
+    }
+    result.status = body.status as SubtaskStatus;
+  }
+
+  if (body.position !== undefined) {
+    if (
+      typeof body.position !== 'number' ||
+      !Number.isInteger(body.position) ||
+      body.position < 0
+    ) {
+      return { ok: false, error: 'Thứ tự (position) phải là số nguyên >= 0.' };
+    }
+    result.position = body.position;
+  }
+
+  if (body.notes !== undefined) {
+    const notesRes = parseOptionalNotesOrLocation(body.notes, 'Ghi chú', 2000);
+    if (!notesRes.ok) {
+      return notesRes;
+    }
+    result.notes = notesRes.value;
+  }
+
+  return { ok: true, value: result };
 }

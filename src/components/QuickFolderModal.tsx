@@ -5,6 +5,7 @@ import { generateClientRequestId } from '../services/dashboardApi';
 import type {
   CreateFolderInput,
   FolderSelectOption,
+  FolderType,
   IsoDateString,
   MutationResult,
 } from '../types/dashboard';
@@ -16,6 +17,8 @@ import type { DueDateMode } from './TaskFormFields';
 
 interface QuickFolderModalProps {
   today: IsoDateString;
+  defaultBusinessYear: number;
+  availableBusinessYears: number[];
   rootFolderOptions: FolderSelectOption[];
   defaultParentId?: string | null;
   onClose: () => void;
@@ -30,6 +33,8 @@ const FOCUSABLE_SELECTOR =
 
 export function QuickFolderModal({
   today,
+  defaultBusinessYear,
+  availableBusinessYears,
   rootFolderOptions,
   defaultParentId = null,
   onClose,
@@ -37,17 +42,53 @@ export function QuickFolderModal({
 }: QuickFolderModalProps) {
   useBodyScrollLock(true);
 
-  const validDefaultParent =
-    defaultParentId !== null &&
-    rootFolderOptions.some((option) => option.id === defaultParentId)
-      ? defaultParentId
-      : '';
+  const validDefaultParentOption =
+    defaultParentId !== null
+      ? (rootFolderOptions.find(
+          (option) => option.id === defaultParentId && !option.isClosedScope,
+        ) ?? null)
+      : null;
+  const validDefaultParent = validDefaultParentOption?.id ?? '';
+  const initialFolderType: FolderType =
+    validDefaultParentOption?.folderType === 'thematic'
+      ? 'thematic'
+      : 'recurring';
+  const initialYearValue: string =
+    initialFolderType === 'thematic'
+      ? String(validDefaultParentOption?.businessYear ?? defaultBusinessYear)
+      : String(defaultBusinessYear);
 
   const [name, setName] = useState('');
   const [parentId, setParentId] = useState<string>(validDefaultParent);
+  const [folderType, setFolderType] = useState<FolderType>(initialFolderType);
+  const [thematicYearMode, setThematicYearMode] = useState<'year' | 'multi_year'>(
+    validDefaultParentOption?.folderType === 'thematic' &&
+      validDefaultParentOption.businessYear === null
+      ? 'multi_year'
+      : 'year',
+  );
+  const [businessYear, setBusinessYear] = useState<number>(
+    Number(initialYearValue),
+  );
   const [dueMode, setDueMode] = useState<DueDateMode>('none');
   const [customDate, setCustomDate] = useState<string>(today);
   const [notes, setNotes] = useState('');
+
+  const selectedParentOption = useMemo(
+    () => rootFolderOptions.find((option) => option.id === parentId) ?? null,
+    [rootFolderOptions, parentId],
+  );
+  const isParentThematic = selectedParentOption?.folderType === 'thematic';
+  const effectiveFolderType: FolderType = isParentThematic
+    ? 'thematic'
+    : folderType;
+  const yearOptions = useMemo(
+    () =>
+      availableBusinessYears.includes(businessYear)
+        ? availableBusinessYears
+        : [businessYear, ...availableBusinessYears].sort((a, b) => b - a),
+    [availableBusinessYears, businessYear],
+  );
 
   const [nameError, setNameError] = useState<string | null>(null);
   const [parentError, setParentError] = useState<string | null>(null);
@@ -89,6 +130,9 @@ export function QuickFolderModal({
     if (parentId !== validDefaultParent) {
       return true;
     }
+    if (effectiveFolderType !== initialFolderType) {
+      return true;
+    }
     if (dueMode !== 'none') {
       return true;
     }
@@ -96,7 +140,7 @@ export function QuickFolderModal({
       return true;
     }
     return false;
-  }, [name, parentId, validDefaultParent, dueMode, notes]);
+  }, [name, parentId, validDefaultParent, effectiveFolderType, initialFolderType, dueMode, notes]);
 
   const requestClose = useCallback(() => {
     if (isSubmittingRef.current) {
@@ -255,10 +299,19 @@ export function QuickFolderModal({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
+    const resolvedBusinessYear =
+      effectiveFolderType === 'recurring'
+        ? null
+        : thematicYearMode === 'multi_year'
+          ? null
+          : businessYear;
+
     const result = await onSubmit(
       {
         name: trimmedName,
         parentId: resolvedParentId,
+        folderType: effectiveFolderType,
+        businessYear: resolvedBusinessYear,
         dueDate: dueResolution.dueDate,
         notes: notes.trim(),
       },
@@ -387,8 +440,20 @@ export function QuickFolderModal({
                 name="parentId"
                 value={parentId}
                 onChange={(event) => {
-                  setParentId(event.target.value);
+                  const nextParentId = event.target.value;
+                  setParentId(nextParentId);
                   setParentError(null);
+                  const nextParent =
+                    rootFolderOptions.find((o) => o.id === nextParentId) ?? null;
+                  if (nextParent?.folderType === 'thematic') {
+                    setFolderType('thematic');
+                    if (nextParent.businessYear !== null) {
+                      setThematicYearMode('year');
+                      setBusinessYear(nextParent.businessYear);
+                    } else {
+                      setThematicYearMode('multi_year');
+                    }
+                  }
                 }}
                 aria-invalid={parentError !== null}
                 aria-describedby={
@@ -402,7 +467,11 @@ export function QuickFolderModal({
               >
                 <option value="">Không có — Hồ sơ lớn</option>
                 {rootFolderOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
+                  <option
+                    key={option.id}
+                    value={option.id}
+                    disabled={option.isClosedScope}
+                  >
                     {option.label}
                   </option>
                 ))}
@@ -417,6 +486,114 @@ export function QuickFolderModal({
                 </p>
               )}
             </div>
+
+            <div className="min-w-0">
+              <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
+                Loại hồ sơ <span className="text-red-600">*</span>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Loại hồ sơ"
+                className="mt-1.5 grid grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveFolderType === 'recurring'}
+                  disabled={isSubmitting || isParentThematic}
+                  onClick={() => setFolderType('recurring')}
+                  className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                    effectiveFolderType === 'recurring'
+                      ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                      : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                  }`}
+                >
+                  Thường xuyên
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveFolderType === 'thematic'}
+                  disabled={isSubmitting}
+                  onClick={() => setFolderType('thematic')}
+                  className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                    effectiveFolderType === 'thematic'
+                      ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                      : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                  }`}
+                >
+                  Chuyên đề
+                </button>
+              </div>
+              {isParentThematic ? (
+                <p className="mt-1.5 text-[12.5px] text-slate-500">
+                  Hồ sơ con thuộc hồ sơ chuyên đề mặc định là hồ sơ chuyên đề.
+                </p>
+              ) : effectiveFolderType === 'recurring' ? (
+                <p className="mt-1.5 text-[12.5px] text-slate-500">
+                  Hồ sơ thường xuyên tồn tại xuyên suốt nhiều năm nghiệp vụ.
+                </p>
+              ) : null}
+            </div>
+
+            {effectiveFolderType === 'thematic' && (
+              <div className="min-w-0 space-y-2">
+                <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
+                  Phạm vi năm nghiệp vụ
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Phạm vi năm nghiệp vụ của hồ sơ chuyên đề"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={thematicYearMode === 'year'}
+                    disabled={isSubmitting}
+                    onClick={() => setThematicYearMode('year')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                      thematicYearMode === 'year'
+                        ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                        : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                    }`}
+                  >
+                    Theo năm cụ thể
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={thematicYearMode === 'multi_year'}
+                    disabled={isSubmitting}
+                    onClick={() => setThematicYearMode('multi_year')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                      thematicYearMode === 'multi_year'
+                        ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                        : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                    }`}
+                  >
+                    Liên năm
+                  </button>
+                </div>
+
+                {thematicYearMode === 'year' && (
+                  <select
+                    id="quick-folder-business-year"
+                    aria-label="Chọn năm nghiệp vụ cho hồ sơ chuyên đề"
+                    value={String(businessYear)}
+                    disabled={isSubmitting}
+                    onChange={(event) => setBusinessYear(Number(event.target.value))}
+                    className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] tabular-nums text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                  >
+                    {yearOptions.map((y) => (
+                      <option key={y} value={String(y)}>
+                        Năm {y}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
 
             <TaskDueDateField
               idPrefix="quick-folder"

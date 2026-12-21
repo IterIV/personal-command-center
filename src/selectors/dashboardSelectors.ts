@@ -1,29 +1,37 @@
 import type {
   AgendaItem,
   AgendaScope,
+  BusinessYearFilter,
   CalendarDaySummary,
   CalendarEvent,
   EventStatus,
   Folder,
   FolderProgress,
   FolderSelectOption,
+  FolderStatus,
+  FolderType,
   IsoDateString,
   KpiFilterKey,
   KpiMetrics,
+  SubtaskStatus,
   Task,
+  TaskDisplayUnit,
   TaskFilterTab,
   TaskPriority,
+  TaskProgressSummary,
   TaskSortOption,
   TaskStatus,
+  TaskSubtask,
 } from '../types/dashboard';
 import {
   addDays,
   formatDayNumber,
   getShortWeekdayLabel,
+  getTodayIsoInVietnam,
   getWeekDates,
   getWeekStartMonday,
   isDateInRange,
-} from '../utils/dateUtils';
+} from '../utils/dateUtils.ts';
 
 export const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
   urgent: 0,
@@ -43,10 +51,28 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   not_started: 'Chưa bắt đầu',
   in_progress: 'Đang xử lý',
   done: 'Hoàn thành',
+  cancelled: 'Đã hủy',
+};
+
+export const SUBTASK_STATUS_LABEL: Record<SubtaskStatus, string> = {
+  open: 'Chưa xong',
+  done: 'Đã xong',
+  cancelled: 'Đã hủy',
 };
 
 export const EVENT_STATUS_LABEL: Record<EventStatus, string> = {
   scheduled: 'Đã lên lịch',
+  completed: 'Đã kết thúc',
+  cancelled: 'Đã hủy',
+};
+
+export const FOLDER_TYPE_LABEL: Record<FolderType, string> = {
+  recurring: 'Thường xuyên',
+  thematic: 'Chuyên đề',
+};
+
+export const FOLDER_STATUS_LABEL: Record<FolderStatus, string> = {
+  active: 'Đang hoạt động',
   completed: 'Đã kết thúc',
 };
 
@@ -56,6 +82,166 @@ export const KPI_FILTER_LABEL: Record<KpiFilterKey, string> = {
   overdue: 'Quá hạn',
   completed_week: 'Xong trong tuần',
 };
+
+export function isFolderInClosedScope(
+  folders: Folder[],
+  folderId: string | null,
+): boolean {
+  if (folderId === null) {
+    return false;
+  }
+  const byId = new Map<string, Folder>();
+  for (const folder of folders) {
+    byId.set(folder.id, folder);
+  }
+  const folder = byId.get(folderId);
+  if (!folder) {
+    return false;
+  }
+  if (folder.status === 'completed') {
+    return true;
+  }
+  if (folder.parentId !== null) {
+    const parent = byId.get(folder.parentId);
+    if (parent && parent.status === 'completed') {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function buildAvailableBusinessYears(
+  folders: Folder[],
+  tasks: Task[],
+  events: CalendarEvent[],
+  today: IsoDateString,
+): number[] {
+  const currentYear = Number(today.slice(0, 4));
+  const years = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
+  for (const folder of folders) {
+    if (folder.businessYear !== null) {
+      years.add(folder.businessYear);
+    }
+  }
+  for (const task of tasks) {
+    years.add(task.businessYear);
+  }
+  for (const event of events) {
+    years.add(event.businessYear);
+  }
+  return Array.from(years).sort((a, b) => b - a);
+}
+
+/**
+ * Filters folders, tasks, and events according to §3.1 Business Year filtering rules:
+ * - Cancelled tasks are excluded from active Dashboard panels & KPIs.
+ * - Recurring folders are always visible (metrics inside reflect selected year Y).
+ * - Thematic folders are visible if folder.businessYear === Y, folder.businessYear === null (Liên năm),
+ *   or at least 1 task/event in year Y belongs to the folder (or its children).
+ */
+export function filterDataByBusinessYear(
+  folders: Folder[],
+  tasks: Task[],
+  events: CalendarEvent[],
+  selectedYear: BusinessYearFilter,
+): {
+  folders: Folder[];
+  tasks: Task[];
+  events: CalendarEvent[];
+} {
+  const activeTasks = tasks.filter((task) => task.status !== 'cancelled');
+
+  if (selectedYear === 'all') {
+    return {
+      folders,
+      tasks: activeTasks,
+      events,
+    };
+  }
+
+  const yearTasks = activeTasks.filter(
+    (task) => task.businessYear === selectedYear,
+  );
+  const yearEvents = events.filter(
+    (event) => event.businessYear === selectedYear,
+  );
+
+  const folderIdsWithItemsInYear = new Set<string>();
+  for (const task of yearTasks) {
+    if (task.folderId !== null) {
+      folderIdsWithItemsInYear.add(task.folderId);
+    }
+  }
+  for (const event of yearEvents) {
+    if (event.folderId !== null) {
+      folderIdsWithItemsInYear.add(event.folderId);
+    }
+  }
+
+  const childrenByParentId = new Map<string, Folder[]>();
+  for (const folder of folders) {
+    if (folder.parentId !== null) {
+      const list = childrenByParentId.get(folder.parentId) ?? [];
+      list.push(folder);
+      childrenByParentId.set(folder.parentId, list);
+    }
+  }
+
+  const matchesDirectly = (folder: Folder): boolean => {
+    if (folder.folderType === 'recurring') {
+      return true;
+    }
+    if (folder.businessYear === null || folder.businessYear === selectedYear) {
+      return true;
+    }
+    return folderIdsWithItemsInYear.has(folder.id);
+  };
+
+  const visibleFolderIds = new Set<string>();
+  for (const folder of folders) {
+    if (folder.parentId === null) {
+      const children = childrenByParentId.get(folder.id) ?? [];
+      const matchingChildren = children.filter(matchesDirectly);
+      if (matchesDirectly(folder) || matchingChildren.length > 0) {
+        visibleFolderIds.add(folder.id);
+        for (const child of matchingChildren) {
+          visibleFolderIds.add(child.id);
+        }
+      }
+    }
+  }
+
+  return {
+    folders: folders.filter((folder) => visibleFolderIds.has(folder.id)),
+    tasks: yearTasks,
+    events: yearEvents,
+  };
+}
+
+export function countPriorYearOverdueTasks(
+  tasks: Task[],
+  today: IsoDateString,
+  selectedYear: BusinessYearFilter,
+): number {
+  const currentYear = Number(today.slice(0, 4));
+  if (selectedYear !== currentYear) {
+    return 0;
+  }
+  const priorYear = currentYear - 1;
+  let count = 0;
+  for (const task of tasks) {
+    if (
+      task.businessYear === priorYear &&
+      task.status !== 'done' &&
+      task.status !== 'cancelled' &&
+      task.dueDate !== null &&
+      task.dueDate < today
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 function compareDueDates(a: IsoDateString | null, b: IsoDateString | null): number {
   if (a === b) {
@@ -102,31 +288,295 @@ export function sortTasksList(tasks: Task[], sortBy: TaskSortOption): Task[] {
   });
 }
 
-export function computeKpiMetrics(tasks: Task[], today: IsoDateString): KpiMetrics {
+export function groupSubtasksByTaskId(
+  subtasks: TaskSubtask[],
+): Map<string, TaskSubtask[]> {
+  const map = new Map<string, TaskSubtask[]>();
+  for (const sub of subtasks) {
+    const list = map.get(sub.taskId) ?? [];
+    list.push(sub);
+    map.set(sub.taskId, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => {
+      if (a.position !== b.position) {
+        return a.position - b.position;
+      }
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }
+  return map;
+}
+
+export function computeTaskProgress(
+  task: Task,
+  taskSubtasks: TaskSubtask[],
+): TaskProgressSummary {
+  let activeCount = 0;
+  let doneCount = 0;
+  let openCount = 0;
+  let cancelledCount = 0;
+
+  for (const sub of taskSubtasks) {
+    if (sub.status === 'cancelled') {
+      cancelledCount += 1;
+      continue;
+    }
+    activeCount += 1;
+    if (sub.status === 'done') {
+      doneCount += 1;
+    } else {
+      openCount += 1;
+    }
+  }
+
+  let percentage = 0;
+  if (task.status === 'cancelled') {
+    percentage = 0;
+  } else if (activeCount === 0) {
+    percentage = task.status === 'done' ? 100 : 0;
+  } else {
+    percentage = Math.round((doneCount / activeCount) * 100);
+  }
+
+  return {
+    activeCount,
+    doneCount,
+    openCount,
+    cancelledCount,
+    percentage,
+    hasOpenSubtasks: openCount > 0,
+  };
+}
+
+/**
+ * Leaf-Unit Day Set U(T, D) (§3.4, R11):
+ * - Includes BOTH open and done non-cancelled subtasks matching date D so
+ *   totalDueToday (Y) stays invariant when only ticking/unticking checklist.
+ * - Falls back to parent task T if no active subtask falls on D and T.dueDate === D.
+ */
+export function buildDayUnits(
+  tasks: Task[],
+  subtasksByTaskId: Map<string, TaskSubtask[]>,
+  targetDate: IsoDateString,
+  today: IsoDateString,
+): TaskDisplayUnit[] {
+  const units: TaskDisplayUnit[] = [];
+  for (const task of tasks) {
+    if (task.status === 'cancelled') {
+      continue;
+    }
+    const taskSubs = subtasksByTaskId.get(task.id) ?? [];
+    const matchingActiveSubs = taskSubs.filter(
+      (sub) => sub.status !== 'cancelled' && sub.dueDate === targetDate,
+    );
+    if (matchingActiveSubs.length > 0) {
+      for (const sub of matchingActiveSubs) {
+        const isDone = sub.status === 'done';
+        units.push({
+          kind: 'subtask',
+          unitKey: `subtask:${sub.id}`,
+          task,
+          subtask: sub,
+          isDone,
+          isOverdue: !isDone && sub.dueDate < today,
+          isParentOverdueSafeguard: false,
+          dueDate: sub.dueDate,
+        });
+      }
+    } else if (task.dueDate === targetDate) {
+      const isDone = task.status === 'done';
+      units.push({
+        kind: 'task',
+        unitKey: `task:${task.id}`,
+        task,
+        isDone,
+        isOverdue: !isDone && task.dueDate < today,
+        isParentOverdueSafeguard: false,
+        dueDate: task.dueDate,
+      });
+    }
+  }
+  return units;
+}
+
+/**
+ * Overdue Leaf-Unit set with R02 Parent Overdue Safeguard (§3.4):
+ * - Only considers open parent tasks (not_started / in_progress).
+ * - If any active subtask is open & overdue, contributes those subtasks (no double-count).
+ * - If NO subtask is overdue AND parent.dueDate < today, contributes the parent task (+1).
+ */
+export function buildOverdueUnits(
+  tasks: Task[],
+  subtasksByTaskId: Map<string, TaskSubtask[]>,
+  today: IsoDateString,
+): TaskDisplayUnit[] {
+  const units: TaskDisplayUnit[] = [];
+  for (const task of tasks) {
+    if (task.status === 'cancelled' || task.status === 'done') {
+      continue;
+    }
+    const taskSubs = subtasksByTaskId.get(task.id) ?? [];
+    const overdueSubs = taskSubs.filter(
+      (sub) => sub.status === 'open' && sub.dueDate < today,
+    );
+    if (overdueSubs.length > 0) {
+      for (const sub of overdueSubs) {
+        units.push({
+          kind: 'subtask',
+          unitKey: `subtask:${sub.id}`,
+          task,
+          subtask: sub,
+          isDone: false,
+          isOverdue: true,
+          isParentOverdueSafeguard: false,
+          dueDate: sub.dueDate,
+        });
+      }
+    } else if (task.dueDate !== null && task.dueDate < today) {
+      units.push({
+        kind: 'task',
+        unitKey: `task:${task.id}`,
+        task,
+        isDone: false,
+        isOverdue: true,
+        isParentOverdueSafeguard: true,
+        dueDate: task.dueDate,
+      });
+    }
+  }
+  return units;
+}
+
+/**
+ * Upcoming Leaf-Unit set (today < d <= today + 7) (§3.4).
+ */
+export function buildUpcomingUnits(
+  tasks: Task[],
+  subtasksByTaskId: Map<string, TaskSubtask[]>,
+  today: IsoDateString,
+): TaskDisplayUnit[] {
+  const upcomingEnd = addDays(today, 7);
+  const units: TaskDisplayUnit[] = [];
+  for (const task of tasks) {
+    if (task.status === 'cancelled' || task.status === 'done') {
+      continue;
+    }
+    const taskSubs = subtasksByTaskId.get(task.id) ?? [];
+    const upcomingSubs = taskSubs.filter(
+      (sub) =>
+        sub.status === 'open' && sub.dueDate > today && sub.dueDate <= upcomingEnd,
+    );
+    if (upcomingSubs.length > 0) {
+      for (const sub of upcomingSubs) {
+        units.push({
+          kind: 'subtask',
+          unitKey: `subtask:${sub.id}`,
+          task,
+          subtask: sub,
+          isDone: false,
+          isOverdue: false,
+          isParentOverdueSafeguard: false,
+          dueDate: sub.dueDate,
+        });
+      }
+    } else if (
+      task.dueDate !== null &&
+      task.dueDate > today &&
+      task.dueDate <= upcomingEnd
+    ) {
+      units.push({
+        kind: 'task',
+        unitKey: `task:${task.id}`,
+        task,
+        isDone: false,
+        isOverdue: false,
+        isParentOverdueSafeguard: false,
+        dueDate: task.dueDate,
+      });
+    }
+  }
+  return units;
+}
+
+function getSubtaskCompletedIsoDateInVietnam(
+  completedAtTs: string | null,
+): IsoDateString | null {
+  if (completedAtTs === null) {
+    return null;
+  }
+  const date = new Date(completedAtTs);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return getTodayIsoInVietnam(date);
+}
+
+export function sortDisplayUnits(
+  units: TaskDisplayUnit[],
+  sortBy: TaskSortOption,
+): TaskDisplayUnit[] {
+  return [...units].sort((a, b) => {
+    const aDone = a.isDone ? 1 : 0;
+    const bDone = b.isDone ? 1 : 0;
+    if (aDone !== bDone) {
+      return aDone - bDone;
+    }
+
+    if (sortBy === 'priority') {
+      const priorityDiff =
+        PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
+      if (priorityDiff !== 0) {
+        return priorityDiff;
+      }
+      const dateDiff = compareDueDates(a.dueDate, b.dueDate);
+      if (dateDiff !== 0) {
+        return dateDiff;
+      }
+    } else {
+      const dateDiff = compareDueDates(a.dueDate, b.dueDate);
+      if (dateDiff !== 0) {
+        return dateDiff;
+      }
+      const priorityDiff =
+        PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
+      if (priorityDiff !== 0) {
+        return priorityDiff;
+      }
+    }
+
+    const aTitle = a.subtask ? a.subtask.title : a.task.title;
+    const bTitle = b.subtask ? b.subtask.title : b.task.title;
+    return aTitle.localeCompare(bTitle, 'vi');
+  });
+}
+
+export function computeKpiMetrics(
+  tasks: Task[],
+  today: IsoDateString,
+  subtasks: TaskSubtask[] = [],
+): KpiMetrics {
   const currentWeekStart = getWeekStartMonday(today);
   const currentWeekEnd = addDays(currentWeekStart, 6);
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
 
-  let dueToday = 0;
-  let completedDueToday = 0;
-  let totalDueToday = 0;
+  const todayUnits = buildDayUnits(tasks, subtasksByTaskId, today, today);
+  const totalDueToday = todayUnits.length;
+  const completedDueToday = todayUnits.filter((u) => u.isDone).length;
+  const dueToday = totalDueToday - completedDueToday;
+
+  const overdue = buildOverdueUnits(tasks, subtasksByTaskId, today).length;
+
   let inProgress = 0;
-  let overdue = 0;
   let completedThisWeek = 0;
+  let completedSubtasksThisWeek = 0;
 
   for (const task of tasks) {
-    if (task.dueDate !== null && task.dueDate === today) {
-      totalDueToday += 1;
-      if (task.status === 'done') {
-        completedDueToday += 1;
-      } else {
-        dueToday += 1;
-      }
+    if (task.status === 'cancelled') {
+      continue;
     }
     if (task.status === 'in_progress') {
       inProgress += 1;
-    }
-    if (task.status !== 'done' && task.dueDate !== null && task.dueDate < today) {
-      overdue += 1;
     }
     if (
       task.status === 'done' &&
@@ -134,6 +584,18 @@ export function computeKpiMetrics(tasks: Task[], today: IsoDateString): KpiMetri
       isDateInRange(task.completedAt, currentWeekStart, currentWeekEnd)
     ) {
       completedThisWeek += 1;
+    }
+    const taskSubs = subtasksByTaskId.get(task.id) ?? [];
+    for (const sub of taskSubs) {
+      if (sub.status === 'done' && sub.completedAt !== null) {
+        const subDoneDate = getSubtaskCompletedIsoDateInVietnam(sub.completedAt);
+        if (
+          subDoneDate !== null &&
+          isDateInRange(subDoneDate, currentWeekStart, currentWeekEnd)
+        ) {
+          completedSubtasksThisWeek += 1;
+        }
+      }
     }
   }
 
@@ -144,7 +606,124 @@ export function computeKpiMetrics(tasks: Task[], today: IsoDateString): KpiMetri
     inProgress,
     overdue,
     completedThisWeek,
+    completedSubtasksThisWeek,
   };
+}
+
+export function filterAndSortTaskDisplayUnits(
+  tasks: Task[],
+  subtasks: TaskSubtask[],
+  today: IsoDateString,
+  activeTab: TaskFilterTab,
+  activeKpiFilter: KpiFilterKey | null,
+  sortBy: TaskSortOption,
+): TaskDisplayUnit[] {
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
+  const currentWeekStart = getWeekStartMonday(today);
+  const currentWeekEnd = addDays(currentWeekStart, 6);
+
+  if (activeKpiFilter !== null) {
+    switch (activeKpiFilter) {
+      case 'due_today':
+        return sortDisplayUnits(
+          buildDayUnits(tasks, subtasksByTaskId, today, today).filter(
+            (u) => !u.isDone,
+          ),
+          sortBy,
+        );
+      case 'in_progress':
+        return sortDisplayUnits(
+          tasks
+            .filter((task) => task.status === 'in_progress')
+            .map((task) => ({
+              kind: 'task' as const,
+              unitKey: `task:${task.id}`,
+              task,
+              isDone: false,
+              isOverdue: task.dueDate !== null && task.dueDate < today,
+              isParentOverdueSafeguard: false,
+              dueDate: task.dueDate,
+            })),
+          sortBy,
+        );
+      case 'overdue':
+        return sortDisplayUnits(
+          buildOverdueUnits(tasks, subtasksByTaskId, today),
+          sortBy,
+        );
+      case 'completed_week':
+        return sortDisplayUnits(
+          tasks
+            .filter(
+              (task) =>
+                task.status === 'done' &&
+                task.completedAt !== null &&
+                isDateInRange(task.completedAt, currentWeekStart, currentWeekEnd),
+            )
+            .map((task) => ({
+              kind: 'task' as const,
+              unitKey: `task:${task.id}`,
+              task,
+              isDone: true,
+              isOverdue: false,
+              isParentOverdueSafeguard: false,
+              dueDate: task.dueDate,
+            })),
+          sortBy,
+        );
+    }
+  }
+
+  switch (activeTab) {
+    case 'today':
+      return sortDisplayUnits(
+        buildDayUnits(tasks, subtasksByTaskId, today, today),
+        sortBy,
+      );
+    case 'priority':
+      return sortDisplayUnits(
+        tasks
+          .filter(
+            (task) =>
+              task.status !== 'cancelled' &&
+              task.status !== 'done' &&
+              (task.priority === 'urgent' || task.priority === 'high'),
+          )
+          .map((task) => ({
+            kind: 'task' as const,
+            unitKey: `task:${task.id}`,
+            task,
+            isDone: false,
+            isOverdue: task.dueDate !== null && task.dueDate < today,
+            isParentOverdueSafeguard: false,
+            dueDate: task.dueDate,
+          })),
+        sortBy,
+      );
+    case 'upcoming':
+      return sortDisplayUnits(
+        buildUpcomingUnits(tasks, subtasksByTaskId, today),
+        sortBy,
+      );
+    case 'all':
+      return sortDisplayUnits(
+        tasks
+          .filter((task) => task.status !== 'cancelled')
+          .map((task) => ({
+            kind: 'task' as const,
+            unitKey: `task:${task.id}`,
+            task,
+            isDone: task.status === 'done',
+            isOverdue:
+              task.status !== 'done' &&
+              task.dueDate !== null &&
+              task.dueDate < today,
+            isParentOverdueSafeguard: false,
+            dueDate: task.dueDate,
+          })),
+        sortBy,
+      );
+  }
 }
 
 export function doesTaskMatchCurrentFilter(
@@ -153,6 +732,10 @@ export function doesTaskMatchCurrentFilter(
   activeTab: TaskFilterTab,
   activeKpiFilter: KpiFilterKey | null,
 ): boolean {
+  if (task.status === 'cancelled') {
+    return false;
+  }
+
   const currentWeekStart = getWeekStartMonday(today);
   const currentWeekEnd = addDays(currentWeekStart, 6);
   const upcomingEnd = addDays(today, 7);
@@ -194,19 +777,6 @@ export function doesTaskMatchCurrentFilter(
   }
 }
 
-export function filterAndSortTasks(
-  tasks: Task[],
-  today: IsoDateString,
-  activeTab: TaskFilterTab,
-  activeKpiFilter: KpiFilterKey | null,
-  sortBy: TaskSortOption,
-): Task[] {
-  const filtered = tasks.filter((task) =>
-    doesTaskMatchCurrentFilter(task, today, activeTab, activeKpiFilter),
-  );
-  return sortTasksList(filtered, sortBy);
-}
-
 /**
  * Validates folder hierarchy rules (strictly max 2 levels):
  * - Root folder: parentId === null
@@ -238,6 +808,13 @@ export function validateFolderParentRelation(
     };
   }
 
+  if (parent.status === 'completed') {
+    return {
+      valid: false,
+      reason: 'Hồ sơ lớn đang ở trạng thái đã kết thúc. Vui lòng mở lại hồ sơ lớn trước.',
+    };
+  }
+
   return { valid: true };
 }
 
@@ -264,8 +841,12 @@ export function buildRootFolderOptions(folders: Folder[]): FolderSelectOption[] 
     .filter((folder) => folder.parentId === null)
     .map((folder) => ({
       id: folder.id,
-      label: folder.name,
+      label: folder.status === 'completed' ? `${folder.name} (Đã kết thúc)` : folder.name,
       isChild: false,
+      folderType: folder.folderType,
+      businessYear: folder.businessYear,
+      status: folder.status,
+      isClosedScope: folder.status === 'completed',
     }));
 }
 
@@ -287,17 +868,29 @@ export function buildHierarchicalFolderOptions(
 
   const options: FolderSelectOption[] = [];
   for (const root of rootFolders) {
+    const rootClosed = root.status === 'completed';
     options.push({
       id: root.id,
-      label: root.name,
+      label: rootClosed ? `${root.name} (Đã kết thúc)` : root.name,
       isChild: false,
+      folderType: root.folderType,
+      businessYear: root.businessYear,
+      status: root.status,
+      isClosedScope: rootClosed,
     });
     const children = childrenByParentId.get(root.id) ?? [];
     for (const child of children) {
+      const childClosed = rootClosed || child.status === 'completed';
       options.push({
         id: child.id,
-        label: `↳ ${root.name} / ${child.name}`,
+        label: childClosed
+          ? `↳ ${root.name} / ${child.name} (Đã kết thúc)`
+          : `↳ ${root.name} / ${child.name}`,
         isChild: true,
+        folderType: child.folderType,
+        businessYear: child.businessYear,
+        status: child.status,
+        isClosedScope: childClosed,
       });
     }
   }
@@ -311,7 +904,9 @@ export function getDirectTasksForFolder(
   sortBy: TaskSortOption = 'priority',
 ): Task[] {
   return sortTasksList(
-    tasks.filter((task) => task.folderId === folderId),
+    tasks.filter(
+      (task) => task.folderId === folderId && task.status !== 'cancelled',
+    ),
     sortBy,
   );
 }
@@ -339,15 +934,20 @@ export function getEventsForFolder(
 }
 
 /**
- * Computes hierarchical progress for root folders and their child folders.
- * Uses a deduplicated descendant folder-ID set per node so every task belonging
- * to a child folder is rolled up into its parent root folder exactly once.
+ * Computes hierarchical progress for root folders and their child folders (5A — §3.2):
+ * - Deduplicated descendant folder-ID set per node so every task & event belonging
+ *   to a child folder rolls up into its parent root folder exactly once.
+ * - Excludes cancelled tasks from progress denominator and excludes cancelled events
+ *   from active event summary counters.
  */
 export function computeFolderProgress(
   folders: Folder[],
   tasks: Task[],
+  events: CalendarEvent[],
   today: IsoDateString,
+  subtasks: TaskSubtask[] = [],
 ): FolderProgress[] {
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
   const childrenByParentId = new Map<string, Folder[]>();
   const rootFolders: Folder[] = [];
 
@@ -382,9 +982,12 @@ export function computeFolderProgress(
     let totalCount = 0;
     let completedCount = 0;
     let overdueCount = 0;
+    let activeSubtaskCount = 0;
+    let completedSubtaskCount = 0;
 
     for (const task of tasks) {
       if (
+        task.status !== 'cancelled' &&
         task.folderId !== null &&
         scopeFolderIds.has(task.folderId) &&
         !seenTaskIds.has(task.id)
@@ -395,6 +998,35 @@ export function computeFolderProgress(
           completedCount += 1;
         } else if (task.dueDate !== null && task.dueDate < today) {
           overdueCount += 1;
+        }
+        const taskSubs = subtasksByTaskId.get(task.id) ?? [];
+        for (const sub of taskSubs) {
+          if (sub.status === 'cancelled') {
+            continue;
+          }
+          activeSubtaskCount += 1;
+          if (sub.status === 'done') {
+            completedSubtaskCount += 1;
+          }
+        }
+      }
+    }
+
+    const seenEventIds = new Set<string>();
+    let activeEventCount = 0;
+    let completedEventCount = 0;
+
+    for (const eventItem of events) {
+      if (
+        eventItem.status !== 'cancelled' &&
+        eventItem.folderId !== null &&
+        scopeFolderIds.has(eventItem.folderId) &&
+        !seenEventIds.has(eventItem.id)
+      ) {
+        seenEventIds.add(eventItem.id);
+        activeEventCount += 1;
+        if (eventItem.status === 'completed') {
+          completedEventCount += 1;
         }
       }
     }
@@ -410,6 +1042,10 @@ export function computeFolderProgress(
       totalCount,
       overdueCount,
       percentage,
+      completedSubtaskCount,
+      activeSubtaskCount,
+      completedEventCount,
+      activeEventCount,
       children: directChildren.map(buildNode),
     };
   };
@@ -439,25 +1075,19 @@ export function buildWeeklyCalendarDays(
   selectedDate: IsoDateString,
   tasks: Task[],
   events: CalendarEvent[],
+  subtasks: TaskSubtask[] = [],
 ): CalendarDaySummary[] {
   const weekDates = getWeekDates(weekStartMonday);
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
 
   return weekDates.map((date) => {
-    let taskCount = 0;
-    let overdueTaskCount = 0;
+    const dayUnits = buildDayUnits(tasks, subtasksByTaskId, date, today);
+    const taskCount = dayUnits.length;
+    const overdueTaskCount = dayUnits.filter((u) => u.isOverdue).length;
+
     let eventCount = 0;
-
-    for (const task of tasks) {
-      if (task.dueDate !== null && task.dueDate === date) {
-        taskCount += 1;
-        if (task.status !== 'done' && task.dueDate < today) {
-          overdueTaskCount += 1;
-        }
-      }
-    }
-
     for (const event of events) {
-      if (event.date === date) {
+      if (event.status !== 'cancelled' && event.date === date) {
         eventCount += 1;
       }
     }
@@ -497,9 +1127,11 @@ export function buildAgendaItems(
   selectedDate: IsoDateString,
   weekStartMonday: IsoDateString,
   scope: AgendaScope,
+  subtasks: TaskSubtask[] = [],
 ): AgendaItem[] {
   const matchesDate = (date: IsoDateString): boolean =>
     isDateVisibleInCalendarScope(date, selectedDate, weekStartMonday, scope);
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
 
   const eventItems: AgendaItem[] = events
     .filter((event) => matchesDate(event.date))
@@ -531,35 +1163,48 @@ export function buildAgendaItems(
         timeLabel,
         isAllDay: event.isAllDay,
         startTime: event.isAllDay ? null : event.startTime,
-        isDone: event.status === 'completed',
+        isDone: event.status === 'completed' || event.status === 'cancelled',
         eventStatus: event.status,
       };
     });
 
-  const taskItems: AgendaItem[] = tasks
-    .filter(
-      (task): task is Task & { dueDate: IsoDateString } =>
-        task.dueDate !== null && matchesDate(task.dueDate),
-    )
-    .map((task) => {
-      const isDone = task.status === 'done';
-      const isOverdue = !isDone && task.dueDate < today;
-      const folderName =
-        task.folderId !== null
-          ? (folderLabelMap[task.folderId] ?? 'Công việc độc lập')
-          : 'Công việc độc lập';
+  const targetDates =
+    scope === 'selected_day' ? [selectedDate] : getWeekDates(weekStartMonday);
 
-      return {
-        id: task.id,
-        kind: 'task',
-        date: task.dueDate,
-        title: task.title,
-        subtitle: `${folderName} · ${PRIORITY_LABEL[task.priority]}`,
-        isOverdue,
-        isDone,
-        priority: task.priority,
-      };
-    });
+  const taskItems: AgendaItem[] = [];
+  for (const date of targetDates) {
+    const units = buildDayUnits(tasks, subtasksByTaskId, date, today);
+    for (const unit of units) {
+      const folderName =
+        unit.task.folderId !== null
+          ? (folderLabelMap[unit.task.folderId] ?? 'Công việc độc lập')
+          : 'Công việc độc lập';
+      if (unit.kind === 'subtask' && unit.subtask) {
+        taskItems.push({
+          id: unit.subtask.id,
+          kind: 'subtask',
+          parentTaskId: unit.task.id,
+          date,
+          title: unit.subtask.title,
+          subtitle: `Thuộc: ${unit.task.title} · ${folderName}`,
+          isOverdue: unit.isOverdue,
+          isDone: unit.isDone,
+          priority: unit.task.priority,
+        });
+      } else {
+        taskItems.push({
+          id: unit.task.id,
+          kind: 'task',
+          date,
+          title: unit.task.title,
+          subtitle: `${folderName} · ${PRIORITY_LABEL[unit.task.priority]}`,
+          isOverdue: unit.isOverdue,
+          isDone: unit.isDone,
+          priority: unit.task.priority,
+        });
+      }
+    }
+  }
 
   const getCategoryRank = (item: AgendaItem): number => {
     if (item.kind === 'event') {
@@ -580,6 +1225,11 @@ export function buildAgendaItems(
     }
 
     if (a.kind === 'event' && b.kind === 'event') {
+      const aCancelled = a.eventStatus === 'cancelled' ? 1 : 0;
+      const bCancelled = b.eventStatus === 'cancelled' ? 1 : 0;
+      if (aCancelled !== bCancelled) {
+        return aCancelled - bCancelled;
+      }
       if (!a.isAllDay && !b.isAllDay) {
         const startDiff = (a.startTime ?? '').localeCompare(b.startTime ?? '');
         if (startDiff !== 0) {

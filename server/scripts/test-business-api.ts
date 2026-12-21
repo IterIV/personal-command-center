@@ -51,6 +51,10 @@ interface MockFolderRow {
   id: string;
   name: string;
   parent_id: string | null;
+  folder_type: 'recurring' | 'thematic';
+  business_year: number | null;
+  status: 'active' | 'completed';
+  completed_at: string | null;
   due_date: string | null;
   notes: string;
   created_at: string;
@@ -62,11 +66,14 @@ interface MockTaskRow {
   id: string;
   title: string;
   folder_id: string | null;
-  status: 'not_started' | 'in_progress' | 'done';
+  status: 'not_started' | 'in_progress' | 'done' | 'cancelled';
   previous_status: 'not_started' | 'in_progress';
   priority: 'urgent' | 'high' | 'normal' | 'low';
+  business_year: number;
   due_date: string | null;
   completed_at: string | null;
+  completed_at_ts: string | null;
+  cancelled_at: string | null;
   notes: string;
   created_at: string;
   updated_at: string;
@@ -82,11 +89,38 @@ interface MockEventRow {
   end_time: string | null;
   location: string;
   notes: string;
-  status: 'scheduled' | 'completed';
+  status: 'scheduled' | 'completed' | 'cancelled';
   folder_id: string | null;
+  business_year: number;
+  cancelled_at: string | null;
   created_at: string;
   updated_at: string;
   client_request_id: string | null;
+}
+
+interface MockLifecycleRow {
+  id: number;
+  entity_type: string;
+  entity_id: string;
+  parent_entity_id: string | null;
+  event_type: string;
+  occurred_at: string;
+  entity_created_at: string | null;
+  is_legacy: boolean;
+  effective_date: string | null;
+  completed_at_ts: string | null;
+  event_completed_at: string | null;
+  business_year: number | null;
+  title_snapshot: string;
+  parent_title_snapshot: string | null;
+  parent_status_snapshot: string | null;
+  folder_id_snapshot: string | null;
+  folder_name_snapshot: string | null;
+  root_folder_id_snapshot: string | null;
+  root_folder_name_snapshot: string | null;
+  folder_type_snapshot: string | null;
+  previous_status: string | null;
+  next_status: string | null;
 }
 
 class InMemoryBusinessPgPool {
@@ -95,11 +129,14 @@ class InMemoryBusinessPgPool {
   folders = new Map<string, MockFolderRow>();
   tasks = new Map<string, MockTaskRow>();
   events = new Map<string, MockEventRow>();
+  lifecycleEvents: MockLifecycleRow[] = [];
 
   vnToday = '2026-12-19';
   failAllQueries = false;
+  failNextLifecycleInsert = false;
   revokeSessionOnNextWriteTxCheck = false;
   private seq = 0;
+  private wleSeq = 0;
 
   private nextIsoTimestamp(): string {
     this.seq += 1;
@@ -113,6 +150,7 @@ class InMemoryBusinessPgPool {
       folders: new Map([...this.folders.entries()].map(([k, v]) => [k, { ...v }])),
       tasks: new Map([...this.tasks.entries()].map(([k, v]) => [k, { ...v }])),
       events: new Map([...this.events.entries()].map(([k, v]) => [k, { ...v }])),
+      lifecycleEvents: this.lifecycleEvents.map((r) => ({ ...r })),
     };
   }
 
@@ -154,6 +192,7 @@ class InMemoryBusinessPgPool {
             this.folders = snapshot.folders;
             this.tasks = snapshot.tasks;
             this.events = snapshot.events;
+            this.lifecycleEvents = snapshot.lifecycleEvents;
           }
           inTx = false;
           snapshot = null;
@@ -176,6 +215,7 @@ class InMemoryBusinessPgPool {
           this.folders = snapshot.folders;
           this.tasks = snapshot.tasks;
           this.events = snapshot.events;
+          this.lifecycleEvents = snapshot.lifecycleEvents;
           inTx = false;
           snapshot = null;
         }
@@ -345,50 +385,160 @@ class InMemoryBusinessPgPool {
       } as unknown as QueryResult;
     }
 
+    // --- Business: advisory lock & write clock ---
+    if (sql.startsWith('SELECT pg_advisory_xact_lock(')) {
+      return { rows: [{ pg_advisory_xact_lock: '' }], rowCount: 1 } as unknown as QueryResult;
+    }
+
+    if (sql.includes('AS occurred_at') && sql.includes('AS vn_today')) {
+      return {
+        rows: [{ occurred_at: this.nextIsoTimestamp(), vn_today: this.vnToday }],
+        rowCount: 1,
+      } as unknown as QueryResult;
+    }
+
     // --- Business: server_today ---
-    if (sql.includes("AS server_today")) {
+    if (sql.includes('AS server_today')) {
       return {
         rows: [{ server_today: this.vnToday }],
         rowCount: 1,
       } as unknown as QueryResult;
     }
 
+    // --- Business: work_lifecycle_events ---
+    if (sql.startsWith('INSERT INTO public.work_lifecycle_events')) {
+      if (this.failNextLifecycleInsert) {
+        this.failNextLifecycleInsert = false;
+        throw new Error('Simulated lifecycle journal insert failure');
+      }
+      this.wleSeq += 1;
+      const row: MockLifecycleRow = {
+        id: this.wleSeq,
+        entity_type: String(params[0]),
+        entity_id: String(params[1]),
+        parent_entity_id: (params[2] as string | null) ?? null,
+        event_type: String(params[3]),
+        occurred_at: String(params[4]),
+        entity_created_at: (params[5] as string | null) ?? null,
+        is_legacy: false,
+        effective_date: (params[6] as string | null) ?? null,
+        completed_at_ts: (params[7] as string | null) ?? null,
+        event_completed_at: (params[8] as string | null) ?? null,
+        business_year: (params[9] as number | null) ?? null,
+        title_snapshot: String(params[10]),
+        parent_title_snapshot: (params[11] as string | null) ?? null,
+        parent_status_snapshot: (params[12] as string | null) ?? null,
+        folder_id_snapshot: (params[13] as string | null) ?? null,
+        folder_name_snapshot: (params[14] as string | null) ?? null,
+        root_folder_id_snapshot: (params[15] as string | null) ?? null,
+        root_folder_name_snapshot: (params[16] as string | null) ?? null,
+        folder_type_snapshot: (params[17] as string | null) ?? null,
+        previous_status: (params[18] as string | null) ?? null,
+        next_status: (params[19] as string | null) ?? null,
+      };
+      this.lifecycleEvents.push(row);
+      return { rows: [], rowCount: 1 } as unknown as QueryResult;
+    }
+
+    if (sql.includes('SELECT event_completed_at FROM public.work_lifecycle_events')) {
+      const eventId = String(params[0]);
+      const matching = this.lifecycleEvents
+        .filter((r) => r.entity_type === 'event' && r.entity_id === eventId)
+        .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id - a.id);
+      return {
+        rows: matching.length > 0 ? [{ event_completed_at: matching[0].event_completed_at }] : [],
+        rowCount: matching.length > 0 ? 1 : 0,
+      } as unknown as QueryResult;
+    }
+
+    // --- Business: task_subtasks (empty in F07.2 unit tests) ---
+    if (sql.includes('FROM public.task_subtasks')) {
+      return { rows: [], rowCount: 0 } as unknown as QueryResult;
+    }
+
     // --- Business: folders ---
+    if (sql.includes('FROM public.folders AS f LEFT JOIN public.folders AS pf')) {
+      const id = String(params[0]);
+      const f = this.folders.get(id);
+      if (!f) {
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      const pf = f.parent_id !== null ? this.folders.get(f.parent_id) : undefined;
+      return {
+        rows: [
+          {
+            id: f.id,
+            name: f.name,
+            folder_type: f.folder_type,
+            root_id: pf?.id ?? f.id,
+            root_name: pf?.name ?? f.name,
+          },
+        ],
+        rowCount: 1,
+      } as unknown as QueryResult;
+    }
+
     if (sql.includes('FROM public.folders ORDER BY')) {
-      const rows = [...this.folders.values()].sort((a, b) =>
-        a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+      const rows = [...this.folders.values()].sort(
+        (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
       );
       return { rows, rowCount: rows.length } as unknown as QueryResult;
     }
 
     if (sql.includes('FROM public.folders WHERE client_request_id = $1')) {
       const reqId = String(params[0]);
-      const found = [...this.folders.values()].find(
-        (f) => f.client_request_id === reqId,
-      );
+      const found = [...this.folders.values()].find((f) => f.client_request_id === reqId);
       return {
         rows: found ? [found] : [],
         rowCount: found ? 1 : 0,
       } as unknown as QueryResult;
     }
 
+    if (sql.includes('FROM public.folders WHERE id = ANY($1::uuid[])')) {
+      const ids = params[0] as string[];
+      const idSet = new Set(ids);
+      const rows = [...this.folders.values()]
+        .filter((f) => idSet.has(f.id))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
+    if (sql.includes("FROM public.folders WHERE parent_id = $1 AND folder_type = 'recurring'")) {
+      const parentId = String(params[0]);
+      const count = [...this.folders.values()].filter(
+        (f) => f.parent_id === parentId && f.folder_type === 'recurring',
+      ).length;
+      return { rows: [{ count: String(count) }], rowCount: 1 } as unknown as QueryResult;
+    }
+
+    if (sql.includes('FROM public.folders WHERE parent_id = $1')) {
+      const parentId = String(params[0]);
+      const rows = [...this.folders.values()]
+        .filter((f) => f.parent_id === parentId)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
     if (sql.includes('FROM public.folders WHERE id = $1')) {
       const id = String(params[0]);
       const found = this.folders.get(id);
       return {
-        rows: found ? [{ id: found.id, parent_id: found.parent_id }] : [],
+        rows: found ? [found] : [],
         rowCount: found ? 1 : 0,
       } as unknown as QueryResult;
     }
 
     if (sql.startsWith('INSERT INTO public.folders')) {
-      const [name, parentId, dueDate, notes, clientRequestId] = params as [
-        string,
-        string | null,
-        string | null,
-        string,
-        string | null,
-      ];
+      const [name, parentId, folderType, businessYear, dueDate, notes, clientRequestId] =
+        params as [
+          string,
+          string | null,
+          'recurring' | 'thematic',
+          number | null,
+          string | null,
+          string,
+          string | null,
+        ];
       if (
         clientRequestId !== null &&
         [...this.folders.values()].some((f) => f.client_request_id === clientRequestId)
@@ -400,6 +550,10 @@ class InMemoryBusinessPgPool {
         id: crypto.randomUUID(),
         name,
         parent_id: parentId,
+        folder_type: folderType,
+        business_year: businessYear,
+        status: 'active',
+        completed_at: null,
         due_date: dueDate,
         notes,
         created_at: ts,
@@ -410,10 +564,44 @@ class InMemoryBusinessPgPool {
       return { rows: [row], rowCount: 1 } as unknown as QueryResult;
     }
 
-    if (sql.startsWith('UPDATE public.folders SET')) {
-      const [id, name, dueDate, notes] = params as [
+    if (sql.startsWith("UPDATE public.folders SET status = 'completed'")) {
+      const [id, completedAt] = params as [string, string];
+      const existing = this.folders.get(id);
+      if (!existing) {
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      const updated: MockFolderRow = {
+        ...existing,
+        status: 'completed',
+        completed_at: completedAt,
+        updated_at: this.nextIsoTimestamp(),
+      };
+      this.folders.set(id, updated);
+      return { rows: [updated], rowCount: 1 } as unknown as QueryResult;
+    }
+
+    if (sql.startsWith("UPDATE public.folders SET status = 'active'")) {
+      const [id] = params as [string];
+      const existing = this.folders.get(id);
+      if (!existing) {
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      const updated: MockFolderRow = {
+        ...existing,
+        status: 'active',
+        completed_at: null,
+        updated_at: this.nextIsoTimestamp(),
+      };
+      this.folders.set(id, updated);
+      return { rows: [updated], rowCount: 1 } as unknown as QueryResult;
+    }
+
+    if (sql.startsWith('UPDATE public.folders SET name = $2')) {
+      const [id, name, folderType, businessYear, dueDate, notes] = params as [
         string,
         string,
+        'recurring' | 'thematic',
+        number | null,
         string | null,
         string,
       ];
@@ -424,6 +612,8 @@ class InMemoryBusinessPgPool {
       const updated: MockFolderRow = {
         ...existing,
         name,
+        folder_type: folderType,
+        business_year: businessYear,
         due_date: dueDate,
         notes,
         updated_at: this.nextIsoTimestamp(),
@@ -434,51 +624,57 @@ class InMemoryBusinessPgPool {
 
     // --- Business: tasks ---
     if (sql.includes('FROM public.tasks ORDER BY')) {
-      const rows = [...this.tasks.values()].sort((a, b) =>
-        b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+      const rows = [...this.tasks.values()].sort(
+        (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
       );
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
+    if (sql.includes('FROM public.tasks WHERE folder_id = ANY($1::uuid[])')) {
+      const idSet = new Set(params[0] as string[]);
+      const rows = [...this.tasks.values()]
+        .filter((t) => t.folder_id !== null && idSet.has(t.folder_id))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
+    if (sql.includes('FROM public.tasks WHERE folder_id = $1')) {
+      const folderId = String(params[0]);
+      const rows = [...this.tasks.values()]
+        .filter((t) => t.folder_id === folderId)
+        .sort((a, b) => a.id.localeCompare(b.id));
       return { rows, rowCount: rows.length } as unknown as QueryResult;
     }
 
     if (sql.includes('FROM public.tasks WHERE client_request_id = $1')) {
       const reqId = String(params[0]);
-      const found = [...this.tasks.values()].find(
-        (t) => t.client_request_id === reqId,
-      );
+      const found = [...this.tasks.values()].find((t) => t.client_request_id === reqId);
       return {
         rows: found ? [found] : [],
         rowCount: found ? 1 : 0,
       } as unknown as QueryResult;
     }
 
-    if (sql.includes('FROM public.tasks WHERE id = $1 FOR UPDATE')) {
+    if (sql.includes('FROM public.tasks WHERE id = $1')) {
       const id = String(params[0]);
       const found = this.tasks.get(id);
-      if (!found) {
-        return { rows: [], rowCount: 0 } as unknown as QueryResult;
-      }
       return {
-        rows: [
-          {
-            status: found.status,
-            previous_status: found.previous_status,
-            completed_at: found.completed_at,
-            vn_today: this.vnToday,
-          },
-        ],
-        rowCount: 1,
+        rows: found ? [found] : [],
+        rowCount: found ? 1 : 0,
       } as unknown as QueryResult;
     }
 
     if (sql.startsWith('INSERT INTO public.tasks')) {
-      const [title, folderId, priority, dueDate, notes, clientRequestId] = params as [
-        string,
-        string | null,
-        MockTaskRow['priority'],
-        string | null,
-        string,
-        string | null,
-      ];
+      const [title, folderId, priority, businessYear, dueDate, notes, clientRequestId] =
+        params as [
+          string,
+          string | null,
+          MockTaskRow['priority'],
+          number,
+          string | null,
+          string,
+          string | null,
+        ];
       if (
         clientRequestId !== null &&
         [...this.tasks.values()].some((t) => t.client_request_id === clientRequestId)
@@ -493,8 +689,11 @@ class InMemoryBusinessPgPool {
         status: 'not_started',
         previous_status: 'not_started',
         priority,
+        business_year: businessYear,
         due_date: dueDate,
         completed_at: null,
+        completed_at_ts: null,
+        cancelled_at: null,
         notes,
         created_at: ts,
         updated_at: ts,
@@ -505,18 +704,31 @@ class InMemoryBusinessPgPool {
     }
 
     if (sql.startsWith('UPDATE public.tasks SET title = $2')) {
-      const [id, title, folderId, status, prevStatus, priority, dueDate, completedAt, notes] =
-        params as [
-          string,
-          string,
-          string | null,
-          MockTaskRow['status'],
-          MockTaskRow['previous_status'],
-          MockTaskRow['priority'],
-          string | null,
-          string | null,
-          string,
-        ];
+      const [
+        id,
+        title,
+        folderId,
+        status,
+        prevStatus,
+        priority,
+        businessYear,
+        dueDate,
+        completedAt,
+        completedAtTs,
+        notes,
+      ] = params as [
+        string,
+        string,
+        string | null,
+        MockTaskRow['status'],
+        MockTaskRow['previous_status'],
+        MockTaskRow['priority'],
+        number,
+        string | null,
+        string | null,
+        string | null,
+        string,
+      ];
       const existing = this.tasks.get(id);
       if (!existing) {
         return { rows: [], rowCount: 0 } as unknown as QueryResult;
@@ -528,8 +740,10 @@ class InMemoryBusinessPgPool {
         status,
         previous_status: prevStatus,
         priority,
+        business_year: businessYear,
         due_date: dueDate,
         completed_at: completedAt,
+        completed_at_ts: completedAtTs,
         notes,
         updated_at: this.nextIsoTimestamp(),
       };
@@ -538,10 +752,11 @@ class InMemoryBusinessPgPool {
     }
 
     if (sql.startsWith('UPDATE public.tasks SET status = $2')) {
-      const [id, status, prevStatus, completedAt] = params as [
+      const [id, status, prevStatus, completedAt, completedAtTs] = params as [
         string,
         MockTaskRow['status'],
         MockTaskRow['previous_status'],
+        string | null,
         string | null,
       ];
       const existing = this.tasks.get(id);
@@ -553,6 +768,7 @@ class InMemoryBusinessPgPool {
         status,
         previous_status: prevStatus,
         completed_at: completedAt,
+        completed_at_ts: completedAtTs,
         updated_at: this.nextIsoTimestamp(),
       };
       this.tasks.set(id, updated);
@@ -571,18 +787,32 @@ class InMemoryBusinessPgPool {
       return { rows, rowCount: rows.length } as unknown as QueryResult;
     }
 
+    if (sql.includes('FROM public.events WHERE folder_id = ANY($1::uuid[])')) {
+      const idSet = new Set(params[0] as string[]);
+      const rows = [...this.events.values()]
+        .filter((e) => e.folder_id !== null && idSet.has(e.folder_id))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
+    if (sql.includes('FROM public.events WHERE folder_id = $1')) {
+      const folderId = String(params[0]);
+      const rows = [...this.events.values()]
+        .filter((e) => e.folder_id === folderId)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length } as unknown as QueryResult;
+    }
+
     if (sql.includes('FROM public.events WHERE client_request_id = $1')) {
       const reqId = String(params[0]);
-      const found = [...this.events.values()].find(
-        (e) => e.client_request_id === reqId,
-      );
+      const found = [...this.events.values()].find((e) => e.client_request_id === reqId);
       return {
         rows: found ? [found] : [],
         rowCount: found ? 1 : 0,
       } as unknown as QueryResult;
     }
 
-    if (sql.includes('FROM public.events WHERE id = $1 FOR UPDATE')) {
+    if (sql.includes('FROM public.events WHERE id = $1')) {
       const id = String(params[0]);
       const found = this.events.get(id);
       return {
@@ -601,6 +831,7 @@ class InMemoryBusinessPgPool {
         location,
         notes,
         folderId,
+        businessYear,
         clientRequestId,
       ] = params as [
         string,
@@ -611,6 +842,7 @@ class InMemoryBusinessPgPool {
         string,
         string,
         string | null,
+        number,
         string | null,
       ];
       if (
@@ -631,6 +863,8 @@ class InMemoryBusinessPgPool {
         notes,
         status: 'scheduled',
         folder_id: folderId,
+        business_year: businessYear,
+        cancelled_at: null,
         created_at: ts,
         updated_at: ts,
         client_request_id: clientRequestId,
@@ -651,6 +885,8 @@ class InMemoryBusinessPgPool {
         notes,
         status,
         folderId,
+        businessYear,
+        cancelledAt,
       ] = params as [
         string,
         string,
@@ -661,6 +897,8 @@ class InMemoryBusinessPgPool {
         string,
         string,
         MockEventRow['status'],
+        string | null,
+        number,
         string | null,
       ];
       const existing = this.events.get(id);
@@ -678,6 +916,8 @@ class InMemoryBusinessPgPool {
         notes,
         status,
         folder_id: folderId,
+        business_year: businessYear,
+        cancelled_at: cancelledAt,
         updated_at: this.nextIsoTimestamp(),
       };
       this.events.set(id, updated);
@@ -843,6 +1083,7 @@ async function main(): Promise<void> {
       data: {
         folders: [],
         tasks: [],
+        subtasks: [],
         events: [],
         serverToday: '2026-12-19',
       },
@@ -1277,7 +1518,255 @@ async function main(): Promise<void> {
     assert.ok(!JSON.stringify(dbDown.json).includes('Simulated PostgreSQL'));
     mockPool.failAllQueries = false;
 
-    // 10. In-transaction session revocation rolls back write & returns 401 + Max-Age=0 (AC09)
+    // 10. F07.2 Folder Lifecycle, Event Cancel/Restore & Journal Rollback
+    const badRecurringYear = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/folders',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        name: 'Thường xuyên sai năm',
+        parentId: null,
+        folderType: 'recurring',
+        businessYear: 2026,
+        dueDate: null,
+        notes: '',
+      }),
+    });
+    assert.equal(badRecurringYear.status, 400);
+
+    const thematicRes = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/folders',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        name: 'Chuyên đề Tổng kết 2026',
+        parentId: null,
+        folderType: 'thematic',
+        businessYear: 2026,
+        dueDate: '2026-12-30',
+        notes: '',
+      }),
+    });
+    assert.equal(thematicRes.status, 201);
+    const thematicFolder = thematicRes.json?.data as Record<string, unknown>;
+    assert.equal(thematicFolder.folderType, 'thematic');
+    assert.equal(thematicFolder.businessYear, 2026);
+    assert.equal(thematicFolder.status, 'active');
+
+    // Child under thematic cannot be recurring
+    const badChildType = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/folders',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        name: 'Con sai loại',
+        parentId: thematicFolder.id,
+        folderType: 'recurring',
+        businessYear: null,
+        dueDate: null,
+        notes: '',
+      }),
+    });
+    assert.equal(badChildType.status, 400);
+
+    // Event in thematic folder blocks completion until completed/cancelled
+    const themedEvReqId = crypto.randomUUID();
+    const themedEvRes = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/events',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        folderId: thematicFolder.id,
+        clientRequestId: themedEvReqId,
+      }),
+    });
+    assert.equal(themedEvRes.status, 201);
+    const themedEv = themedEvRes.json?.data as Record<string, unknown>;
+    assert.equal(themedEv.businessYear, 2026);
+
+    const blockedClose = await sendHttp(port, {
+      method: 'POST',
+      path: `/api/folders/${String(thematicFolder.id)}/complete`,
+      headers: csrfHeaders(cookie),
+    });
+    assert.equal(blockedClose.status, 409);
+    assert.equal(blockedClose.json?.code, 'FOLDER_HAS_OPEN_ITEMS');
+    assert.equal(
+      (blockedClose.json?.details as Record<string, number>).scheduledEventsCount,
+      1,
+    );
+
+    // Cancel event (R09) -> allows closing thematic folder
+    const cancelEv = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(themedEv.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        status: 'cancelled',
+        folderId: thematicFolder.id,
+        businessYear: 2026,
+      }),
+    });
+    assert.equal(cancelEv.status, 200);
+    assert.equal((cancelEv.json?.data as Record<string, unknown>).status, 'cancelled');
+    assert.ok((cancelEv.json?.data as Record<string, unknown>).cancelledAt);
+
+    // Direct cancelled -> completed MUST be blocked (409 EVENT_CANCELLED)
+    const badJump = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(themedEv.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        status: 'completed',
+        folderId: thematicFolder.id,
+        businessYear: 2026,
+      }),
+    });
+    assert.equal(badJump.status, 409);
+    assert.equal(badJump.json?.code, 'EVENT_CANCELLED');
+
+    // Now close thematic folder -> 200 OK
+    const closedOk = await sendHttp(port, {
+      method: 'POST',
+      path: `/api/folders/${String(thematicFolder.id)}/complete`,
+      headers: csrfHeaders(cookie),
+    });
+    assert.equal(closedOk.status, 200);
+    assert.equal((closedOk.json?.data as Record<string, unknown>).status, 'completed');
+
+    // Replay same POST /api/events with same clientRequestId & payload STILL returns 200 even after folder closed (§5)
+    const replayAfterClose = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/events',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        folderId: thematicFolder.id,
+        clientRequestId: themedEvReqId,
+      }),
+    });
+    assert.equal(replayAfterClose.status, 200);
+    assert.equal((replayAfterClose.json?.data as Record<string, unknown>).id, themedEv.id);
+
+    // Replay with DIFFERENT payload returns 409 IDEMPOTENCY_CONFLICT (§5)
+    const conflictReplay = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/events',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Tên khác',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        folderId: thematicFolder.id,
+        clientRequestId: themedEvReqId,
+      }),
+    });
+    assert.equal(conflictReplay.status, 409);
+    assert.equal(conflictReplay.json?.code, 'IDEMPOTENCY_CONFLICT');
+
+    // Restoring event in closed folder MUST be blocked (409 FOLDER_COMPLETED)
+    const blockedRestore = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(themedEv.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        status: 'scheduled',
+        folderId: thematicFolder.id,
+        businessYear: 2026,
+      }),
+    });
+    assert.equal(blockedRestore.status, 409);
+    assert.equal(blockedRestore.json?.code, 'FOLDER_COMPLETED');
+
+    // Reopen folder -> then restore event succeeds
+    const reopenOk = await sendHttp(port, {
+      method: 'POST',
+      path: `/api/folders/${String(thematicFolder.id)}/reopen`,
+      headers: csrfHeaders(cookie),
+    });
+    assert.equal(reopenOk.status, 200);
+    assert.equal((reopenOk.json?.data as Record<string, unknown>).status, 'active');
+
+    const restoreOk = await sendHttp(port, {
+      method: 'PATCH',
+      path: `/api/events/${String(themedEv.id)}`,
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        title: 'Họp chuyên đề 2026',
+        date: '2026-12-25',
+        isAllDay: false,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'Phòng B',
+        notes: '',
+        status: 'scheduled',
+        folderId: thematicFolder.id,
+        businessYear: 2026,
+      }),
+    });
+    assert.equal(restoreOk.status, 200);
+    assert.equal((restoreOk.json?.data as Record<string, unknown>).status, 'scheduled');
+    assert.equal((restoreOk.json?.data as Record<string, unknown>).cancelledAt, null);
+
+    // Journal insert failure MUST rollback business write atomically (APP-01)
+    const foldersBeforeFail = mockPool.folders.size;
+    mockPool.failNextLifecycleInsert = true;
+    const failedJournalWrite = await sendHttp(port, {
+      method: 'POST',
+      path: '/api/folders',
+      headers: csrfHeaders(cookie),
+      body: JSON.stringify({
+        name: 'Phải rollback khi lỗi nhật ký',
+        parentId: null,
+        folderType: 'recurring',
+        businessYear: null,
+        dueDate: null,
+        notes: '',
+      }),
+    });
+    assert.equal(failedJournalWrite.status, 503);
+    assert.equal(mockPool.folders.size, foldersBeforeFail);
+
+    // 11. In-transaction session revocation rolls back write & returns 401 + Max-Age=0 (AC09)
+    const foldersBeforeRevoke = mockPool.folders.size;
     mockPool.revokeSessionOnNextWriteTxCheck = true;
     const revokedWrite = await sendHttp(port, {
       method: 'POST',
@@ -1292,7 +1781,7 @@ async function main(): Promise<void> {
     });
     assert.equal(revokedWrite.status, 401);
     assert.ok(revokedWrite.headers['set-cookie']?.[0]?.includes('Max-Age=0'));
-    assert.equal(mockPool.folders.size, 2, 'Revoked session write MUST roll back');
+    assert.equal(mockPool.folders.size, foldersBeforeRevoke, 'Revoked session write MUST roll back');
 
     console.log(
       JSON.stringify(
@@ -1308,6 +1797,7 @@ async function main(): Promise<void> {
             'AC08_POST_IDEMPOTENCY_CLIENT_REQUEST_ID',
             'AC09_IN_TX_SESSION_REVOCATION_ROLLBACK',
             'AC10_SAFE_503_AND_64KB_LIMIT',
+            'F07_2_FOLDER_LIFECYCLE_EVENT_CANCEL_AND_JOURNAL_ATOMICITY',
           ],
         },
         null,

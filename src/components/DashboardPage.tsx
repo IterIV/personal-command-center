@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AlertCircle, RefreshCw } from 'lucide-react';
-import { findFolderProgressById } from '../selectors/dashboardSelectors';
+import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react';
+import {
+  findFolderProgressById,
+  groupSubtasksByTaskId,
+  isFolderInClosedScope,
+} from '../selectors/dashboardSelectors';
 import { useDashboardState } from '../state/useDashboardState';
 import type {
   CalendarEvent,
@@ -16,7 +20,7 @@ import type {
   UpdateTaskInput,
 } from '../types/dashboard';
 import { useAnimatedPresence } from '../utils/useAnimatedPresence';
-import { DashboardHeader } from './DashboardHeader';
+import { DashboardHeader, type DashboardViewMode } from './DashboardHeader';
 import { EventDetailDrawer } from './EventDetailDrawer';
 import { FolderDetailDrawer } from './FolderDetailDrawer';
 import { FolderProgressPanel } from './FolderProgressPanel';
@@ -24,6 +28,7 @@ import { KPISummary } from './KPISummary';
 import { QuickEventModal } from './QuickEventModal';
 import { QuickFolderModal } from './QuickFolderModal';
 import { QuickTaskModal } from './QuickTaskModal';
+import { ReportPanel } from './ReportPanel';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
 import { TaskPanel } from './TaskPanel';
 import {
@@ -62,6 +67,9 @@ export function DashboardPage({
     Record<string, string[]>
   >({});
 
+  const [viewMode, setViewMode] = useState<DashboardViewMode>('overview');
+  const [reportRefreshToken, setReportRefreshToken] = useState(0);
+
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
@@ -81,15 +89,23 @@ export function DashboardPage({
     actionErrorId,
     isRetryingActionError,
     togglingTaskIds,
+    selectedBusinessYear,
+    availableBusinessYears,
+    priorBusinessYear,
+    priorYearOverdueCount,
     allFolders,
     allTasks,
+    allUnfilteredTasks,
     allEvents,
+    allUnfilteredEvents,
     kpiMetrics,
     folderLabelMap,
     folderOptions,
     rootFolderOptions,
     validFolderIds,
-    visibleTasks,
+    visibleUnits,
+    allSubtasks,
+    subtaskInFlightIds,
     activeTab,
     activeKpiFilter,
     sortBy,
@@ -100,14 +116,22 @@ export function DashboardPage({
     agendaItems,
     totalWeekAgendaCount,
     folderProgress,
+    allFolderProgress,
     dashboardFeedback,
     dashboardFeedbackId,
     setSortBy,
     setAgendaScope,
+    handleSelectBusinessYear,
     createFolder,
     updateFolder,
+    completeFolder,
+    reopenFolder,
     createTask,
     updateTask,
+    createSubtask,
+    toggleSubtaskFromList,
+    updateSubtaskStatus,
+    restoreTask,
     createEvent,
     updateEvent,
     dismissDashboardFeedback,
@@ -129,26 +153,27 @@ export function DashboardPage({
   const selectedTask = useMemo(
     () =>
       selectedTaskId !== null
-        ? (allTasks.find((task) => task.id === selectedTaskId) ?? null)
+        ? (allUnfilteredTasks.find((task) => task.id === selectedTaskId) ?? null)
         : null,
-    [allTasks, selectedTaskId],
+    [allUnfilteredTasks, selectedTaskId],
   );
 
   const selectedEvent = useMemo(
     () =>
       selectedEventId !== null
-        ? (allEvents.find((eventItem) => eventItem.id === selectedEventId) ??
-          null)
+        ? (allUnfilteredEvents.find(
+            (eventItem) => eventItem.id === selectedEventId,
+          ) ?? null)
         : null,
-    [allEvents, selectedEventId],
+    [allUnfilteredEvents, selectedEventId],
   );
 
   const activeFolderProgress = useMemo(
     () =>
       activeFolderId !== null
-        ? findFolderProgressById(folderProgress, activeFolderId)
+        ? findFolderProgressById(allFolderProgress, activeFolderId)
         : null,
-    [folderProgress, activeFolderId],
+    [allFolderProgress, activeFolderId],
   );
 
   const activeParentFolder = useMemo(() => {
@@ -446,6 +471,20 @@ export function DashboardPage({
     [updateFolder],
   );
 
+  const handleCompleteFolderDetail = useCallback(
+    async (folderId: string): Promise<MutationResult> => {
+      return completeFolder(folderId);
+    },
+    [completeFolder],
+  );
+
+  const handleReopenFolderDetail = useCallback(
+    async (folderId: string): Promise<MutationResult> => {
+      return reopenFolder(folderId);
+    },
+    [reopenFolder],
+  );
+
   const handleOpenTaskDetailFromDashboard = useCallback(
     (taskId: string, triggerElement: HTMLButtonElement) => {
       detailTriggerRef.current = triggerElement;
@@ -533,6 +572,19 @@ export function DashboardPage({
       ? activeParentFolder
       : lastParentFolderRef.current;
   const renderedTask = selectedTask ?? lastTaskRef.current;
+
+  const subtasksByTaskId = useMemo(
+    () => groupSubtasksByTaskId(allSubtasks),
+    [allSubtasks],
+  );
+
+  const renderedTaskSubtasks = useMemo(
+    () =>
+      renderedTask !== null
+        ? (subtasksByTaskId.get(renderedTask.id) ?? [])
+        : [],
+    [renderedTask, subtasksByTaskId],
+  );
   const renderedEvent = selectedEvent ?? lastEventRef.current;
 
   const handleSaveTaskDetail = useCallback(
@@ -546,6 +598,7 @@ export function DashboardPage({
   );
 
   const handleDashboardRefresh = useCallback(() => {
+    setReportRefreshToken((token) => token + 1);
     handleRefresh();
   }, [handleRefresh]);
 
@@ -570,12 +623,30 @@ export function DashboardPage({
     }
 
     if (dashboardFeedback !== null && dashboardFeedbackId !== null) {
+      const folderActionPrefix =
+        dashboardFeedback.action === 'created'
+          ? 'Đã tạo hồ sơ '
+          : dashboardFeedback.action === 'completed'
+            ? 'Đã kết thúc hồ sơ '
+            : dashboardFeedback.action === 'reopened'
+              ? 'Đã mở lại hồ sơ '
+              : 'Đã lưu thay đổi cho hồ sơ ';
+      const eventActionPrefix =
+        dashboardFeedback.action === 'created'
+          ? 'Đã tạo sự kiện '
+          : dashboardFeedback.action === 'cancelled'
+            ? 'Đã hủy sự kiện '
+            : dashboardFeedback.action === 'restored'
+              ? 'Đã khôi phục sự kiện '
+              : dashboardFeedback.action === 'completed'
+                ? 'Đã kết thúc sự kiện '
+                : dashboardFeedback.action === 'reopened'
+                  ? 'Đã mở lại sự kiện '
+                  : 'Đã lưu thay đổi cho sự kiện ';
       const content =
         dashboardFeedback.entity === 'folder' ? (
           <>
-            {dashboardFeedback.action === 'created'
-              ? 'Đã tạo hồ sơ '
-              : 'Đã lưu thay đổi cho hồ sơ '}
+            {folderActionPrefix}
             <span className="font-semibold text-slate-900">
               “{dashboardFeedback.itemTitle}”
             </span>
@@ -584,9 +655,7 @@ export function DashboardPage({
         ) : dashboardFeedback.entity === 'event' ? (
           dashboardFeedback.isVisibleInCurrentFilter ? (
             <>
-              {dashboardFeedback.action === 'created'
-                ? 'Đã tạo sự kiện '
-                : 'Đã lưu thay đổi cho sự kiện '}
+              {eventActionPrefix}
               <span className="font-semibold text-slate-900">
                 “{dashboardFeedback.itemTitle}”
               </span>
@@ -594,13 +663,11 @@ export function DashboardPage({
             </>
           ) : (
             <>
-              {dashboardFeedback.action === 'created'
-                ? 'Đã tạo sự kiện '
-                : 'Đã lưu thay đổi cho sự kiện '}
+              {eventActionPrefix}
               <span className="font-semibold text-slate-900">
                 “{dashboardFeedback.itemTitle}”
               </span>
-              , nằm ngoài lịch đang xem.
+              , nằm ngoài phạm vi đang xem.
             </>
           )
         ) : dashboardFeedback.isVisibleInCurrentFilter ? (
@@ -670,14 +737,32 @@ export function DashboardPage({
     dismissDashboardFeedback,
   ]);
 
+  const reportFolderOptions = useMemo(
+    () =>
+      Object.entries(folderLabelMap)
+        .map(([id, label]) => ({ id, label }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'vi')),
+    [folderLabelMap],
+  );
+
+  const defaultModalBusinessYear =
+    selectedBusinessYear === 'all'
+      ? Number(today.slice(0, 4))
+      : selectedBusinessYear;
+
   return (
     <div className="min-h-screen w-full bg-[#F4F6FA] text-slate-900 safe-area-shell">
       <div className="mx-auto w-full max-w-[1360px] flex flex-col gap-3.5">
         <DashboardHeader
           today={today}
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          selectedBusinessYear={selectedBusinessYear}
+          availableBusinessYears={availableBusinessYears}
           createButtonRef={createButtonRef}
           isRefreshing={isRefreshing || loadStatus === 'loading'}
           isCreateDisabled={loadStatus !== 'ready'}
+          onSelectBusinessYear={handleSelectBusinessYear}
           onRefresh={handleDashboardRefresh}
           onOpenCreateTask={handleOpenCreateTaskFromHeader}
           onOpenCreateFolder={handleOpenCreateFolderFromHeader}
@@ -732,8 +817,50 @@ export function DashboardPage({
               <span>Thử lại</span>
             </button>
           </section>
+        ) : viewMode === 'report' ? (
+          <ReportPanel
+            today={today}
+            folderOptions={reportFolderOptions}
+            refreshToken={reportRefreshToken}
+            onSessionExpired={onSessionExpired}
+          />
         ) : (
           <>
+        {priorYearOverdueCount > 0 && (
+          <div
+            role="status"
+            data-testid="prior-year-overdue-reminder"
+            className="rounded-xl bg-amber-50/90 border border-amber-200/90 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-amber-950"
+          >
+            <p className="inline-flex items-center gap-2 min-w-0 font-medium">
+              <AlertTriangle
+                className="w-4 h-4 text-amber-700 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                Có <strong className="tabular-nums">{priorYearOverdueCount}</strong> công việc quá hạn thuộc năm nghiệp vụ{' '}
+                <strong className="tabular-nums">{priorBusinessYear}</strong> chưa hoàn thành.
+              </span>
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectBusinessYear(priorBusinessYear)}
+                className="min-h-[44px] px-3 rounded-lg bg-white border border-amber-300 text-[12.5px] font-semibold text-amber-900 hover:bg-amber-100/70 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700"
+              >
+                Xem năm {priorBusinessYear}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectBusinessYear('all')}
+                className="min-h-[44px] px-3 rounded-lg text-[12.5px] font-semibold text-amber-800 hover:bg-amber-100/70 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700"
+              >
+                Tất cả
+              </button>
+            </div>
+          </div>
+        )}
+
         <KPISummary
           metrics={kpiMetrics}
           activeKpiFilter={activeKpiFilter}
@@ -742,7 +869,8 @@ export function DashboardPage({
 
         <main className="grid grid-cols-1 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-3.5 items-start">
           <TaskPanel
-            tasks={visibleTasks}
+            units={visibleUnits}
+            subtasksByTaskId={subtasksByTaskId}
             totalTaskCount={allTasks.length}
             folderLabelMap={folderLabelMap}
             today={today}
@@ -750,10 +878,12 @@ export function DashboardPage({
             activeKpiFilter={activeKpiFilter}
             sortBy={sortBy}
             togglingTaskIds={togglingTaskIds}
+            subtaskInFlightIds={subtaskInFlightIds}
             onSelectTab={handleSelectTab}
             onClearKpiFilter={handleClearKpiFilter}
             onChangeSort={setSortBy}
             onToggleTaskComplete={toggleTaskCompletion}
+            onToggleSubtask={toggleSubtaskFromList}
             onSelectTask={handleOpenTaskDetailFromDashboard}
           />
 
@@ -793,6 +923,7 @@ export function DashboardPage({
           allEvents={allEvents}
           folderLabelMap={folderLabelMap}
           today={today}
+          availableBusinessYears={availableBusinessYears}
           expandedChildIds={
             expandedChildIdsByParent[renderedFolderProgress.folder.id] ?? []
           }
@@ -815,6 +946,8 @@ export function DashboardPage({
           onSelectTask={handleOpenTaskDetailFromFolder}
           onSelectEvent={handleOpenEventDetailFromFolder}
           onSaveFolder={handleSaveFolderDetail}
+          onCompleteFolder={handleCompleteFolderDetail}
+          onReopenFolder={handleReopenFolderDetail}
           onClose={handleCloseFolderDetail}
         />
       )}
@@ -824,6 +957,11 @@ export function DashboardPage({
           key={renderedTask.id}
           task={renderedTask}
           today={today}
+          availableBusinessYears={availableBusinessYears}
+          isFolderClosed={isFolderInClosedScope(
+            allFolders,
+            renderedTask.folderId,
+          )}
           folderOptions={folderOptions}
           folderLabelMap={folderLabelMap}
           validFolderIds={validFolderIds}
@@ -831,6 +969,11 @@ export function DashboardPage({
           onPanelAnimationEnd={taskDrawerPresence.handleAnimationEnd}
           onClose={handleCloseTaskDetail}
           onSave={handleSaveTaskDetail}
+          subtasks={renderedTaskSubtasks}
+          subtaskInFlightIds={subtaskInFlightIds}
+          onCreateSubtask={createSubtask}
+          onUpdateSubtaskStatus={updateSubtaskStatus}
+          onRestoreTask={restoreTask}
         />
       )}
 
@@ -838,6 +981,11 @@ export function DashboardPage({
         <EventDetailDrawer
           key={renderedEvent.id}
           eventItem={renderedEvent}
+          availableBusinessYears={availableBusinessYears}
+          isFolderClosed={isFolderInClosedScope(
+            allFolders,
+            renderedEvent.folderId,
+          )}
           folderOptions={folderOptions}
           folderLabelMap={folderLabelMap}
           validFolderIds={validFolderIds}
@@ -851,6 +999,8 @@ export function DashboardPage({
       {loadStatus === 'ready' && isCreateTaskOpen && (
         <QuickTaskModal
           today={today}
+          defaultBusinessYear={defaultModalBusinessYear}
+          availableBusinessYears={availableBusinessYears}
           folderOptions={folderOptions}
           defaultFolderId={createTaskDefaultFolderId}
           onClose={handleCloseCreateTask}
@@ -861,6 +1011,8 @@ export function DashboardPage({
       {loadStatus === 'ready' && isCreateFolderOpen && (
         <QuickFolderModal
           today={today}
+          defaultBusinessYear={defaultModalBusinessYear}
+          availableBusinessYears={availableBusinessYears}
           rootFolderOptions={rootFolderOptions}
           defaultParentId={createFolderDefaultParentId}
           onClose={handleCloseCreateFolder}
@@ -871,6 +1023,7 @@ export function DashboardPage({
       {loadStatus === 'ready' && isCreateEventOpen && (
         <QuickEventModal
           today={today}
+          availableBusinessYears={availableBusinessYears}
           folderOptions={folderOptions}
           defaultFolderId={createEventDefaultFolderId}
           onClose={handleCloseCreateEvent}

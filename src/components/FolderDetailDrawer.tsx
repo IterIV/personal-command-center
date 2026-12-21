@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   CalendarClock,
@@ -8,19 +9,25 @@ import {
   ChevronDown,
   ChevronRight,
   FolderPlus,
+  Lock,
   Pencil,
   Plus,
+  RotateCcw,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   EVENT_STATUS_LABEL,
+  FOLDER_TYPE_LABEL,
   getDirectTasksForFolder,
   getEventsForFolder,
 } from '../selectors/dashboardSelectors';
 import type {
   CalendarEvent,
   Folder,
+  FolderOpenItemsBreakdown,
   FolderProgress,
+  FolderType,
   IsoDateString,
   MutationResult,
   Task,
@@ -51,6 +58,7 @@ interface FolderDetailDrawerProps {
   allEvents: CalendarEvent[];
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
+  availableBusinessYears: number[];
   expandedChildIds: string[];
   togglingTaskIds?: ReadonlySet<string>;
   isSuspended: boolean;
@@ -68,6 +76,8 @@ interface FolderDetailDrawerProps {
     folderId: string,
     input: UpdateFolderInput,
   ) => Promise<MutationResult>;
+  onCompleteFolder: (folderId: string) => Promise<MutationResult>;
+  onReopenFolder: (folderId: string) => Promise<MutationResult>;
   onClose: () => void;
 }
 
@@ -86,6 +96,7 @@ export function FolderDetailDrawer({
   allEvents,
   folderLabelMap,
   today,
+  availableBusinessYears,
   expandedChildIds,
   togglingTaskIds,
   isSuspended,
@@ -100,17 +111,44 @@ export function FolderDetailDrawer({
   onSelectTask,
   onSelectEvent,
   onSaveFolder,
+  onCompleteFolder,
+  onReopenFolder,
   onClose,
 }: FolderDetailDrawerProps) {
   useBodyScrollLock(true);
   const isExiting = presenceState === 'EXITING';
-  const { folder, completedCount, totalCount, overdueCount, percentage, children } =
-    folderProgress;
+  const {
+    folder,
+    completedCount,
+    totalCount,
+    overdueCount,
+    percentage,
+    completedEventCount,
+    activeEventCount,
+    children,
+  } = folderProgress;
   const isRootFolder = folder.parentId === null;
-  const isComplete = totalCount > 0 && completedCount === totalCount;
+  const isFolderCompleted = folder.status === 'completed';
+  const isParentCompleted = parentFolder?.status === 'completed';
+  const isClosedScope = isFolderCompleted || isParentCompleted;
+  const isParentThematic = parentFolder?.folderType === 'thematic';
+  const hasRecurringChildren =
+    isRootFolder && children.some((c) => c.folder.folderType === 'recurring');
+  const isComplete =
+    isFolderCompleted || (totalCount > 0 && completedCount === totalCount);
 
+  const defaultYearNum = Number(today.slice(0, 4));
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(folder.name);
+  const [folderType, setFolderType] = useState<FolderType>(folder.folderType);
+  const [thematicYearMode, setThematicYearMode] = useState<'year' | 'multi_year'>(
+    folder.folderType === 'thematic' && folder.businessYear === null
+      ? 'multi_year'
+      : 'year',
+  );
+  const [businessYear, setBusinessYear] = useState<number>(
+    folder.businessYear ?? defaultYearNum,
+  );
   const [dueMode, setDueMode] = useState<DueDateMode>(() =>
     getDueDateModeFromValue(folder.dueDate, today),
   );
@@ -120,9 +158,20 @@ export function FolderDetailDrawer({
   const [nameTouched, setNameTouched] = useState(false);
   const [dateTouched, setDateTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [blockingBreakdown, setBlockingBreakdown] =
+    useState<FolderOpenItemsBreakdown | null>(null);
+  const [showCompleteConfirm, setShowCompleteConfirm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingAction, setPendingAction] =
     useState<PendingDiscardAction | null>(null);
+
+  const yearOptions = useMemo(
+    () =>
+      availableBusinessYears.includes(businessYear)
+        ? availableBusinessYears
+        : [businessYear, ...availableBusinessYears].sort((a, b) => b - a),
+    [availableBusinessYears, businessYear],
+  );
 
   const isSubmittingRef = useRef(false);
   const isMountedRef = useRef(true);
@@ -152,6 +201,14 @@ export function FolderDetailDrawer({
     onExited: handleConfirmDialogExited,
   });
 
+  const completeConfirmPresence = useAnimatedPresence({
+    isOpen: showCompleteConfirm && !isExiting,
+    enterDurationMs: 180,
+    exitDurationMs: 150,
+    enterAnimationName: 'pcc-dialog-enter',
+    exitAnimationName: 'pcc-dialog-exit',
+  });
+
   const activePendingAction = pendingAction ?? lastPendingActionRef.current;
 
   useEffect(() => {
@@ -161,9 +218,11 @@ export function FolderDetailDrawer({
     };
   }, []);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const completeConfirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const continueEditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelCompleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const directTasks = useMemo(
     () => getDirectTasksForFolder(allTasks, folder.id),
@@ -186,11 +245,24 @@ export function FolderDetailDrawer({
   const isDateValid = dueResolution.isValid;
   const isFormValid = isNameValid && isDateValid;
 
+  const resolvedEditBusinessYear =
+    folderType === 'recurring'
+      ? null
+      : thematicYearMode === 'multi_year'
+        ? null
+        : businessYear;
+
   const isDirty = useMemo(() => {
     if (!isEditing) {
       return false;
     }
     if (trimmedName !== folder.name) {
+      return true;
+    }
+    if (folderType !== folder.folderType) {
+      return true;
+    }
+    if (resolvedEditBusinessYear !== folder.businessYear) {
       return true;
     }
     if (dueMode === 'custom' && !dueResolution.isValid) {
@@ -207,6 +279,10 @@ export function FolderDetailDrawer({
     isEditing,
     trimmedName,
     folder.name,
+    folderType,
+    folder.folderType,
+    resolvedEditBusinessYear,
+    folder.businessYear,
     dueMode,
     dueResolution,
     folder.dueDate,
@@ -228,6 +304,13 @@ export function FolderDetailDrawer({
 
   const resetDraftFromFolder = useCallback(() => {
     setName(folder.name);
+    setFolderType(folder.folderType);
+    setThematicYearMode(
+      folder.folderType === 'thematic' && folder.businessYear === null
+        ? 'multi_year'
+        : 'year',
+    );
+    setBusinessYear(folder.businessYear ?? Number(today.slice(0, 4)));
     setDueMode(getDueDateModeFromValue(folder.dueDate, today));
     setCustomDate(folder.dueDate ?? today);
     setNotes(folder.notes);
@@ -236,14 +319,76 @@ export function FolderDetailDrawer({
     setSubmitError(null);
     setIsSubmitting(false);
     isSubmittingRef.current = false;
-  }, [folder.name, folder.dueDate, folder.notes, today]);
+  }, [
+    folder.name,
+    folder.folderType,
+    folder.businessYear,
+    folder.dueDate,
+    folder.notes,
+    today,
+  ]);
 
   const startEditing = () => {
+    if (isClosedScope || isSubmittingRef.current) {
+      return;
+    }
+    setBlockingBreakdown(null);
     resetDraftFromFolder();
     setIsEditing(true);
     window.requestAnimationFrame(() => {
       nameInputRef.current?.focus();
     });
+  };
+
+  const handleConfirmCompleteFolder = async () => {
+    if (isSubmittingRef.current || isExiting) {
+      return;
+    }
+    setShowCompleteConfirm(false);
+    setSubmitError(null);
+    setBlockingBreakdown(null);
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    const result = await onCompleteFolder(folder.id);
+
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+
+    if (!result.ok) {
+      if (result.code === 'FOLDER_HAS_OPEN_ITEMS' && result.details !== undefined) {
+        setBlockingBreakdown(result.details);
+      } else {
+        setSubmitError(result.error);
+      }
+    }
+  };
+
+  const handleReopenFolderClick = async () => {
+    if (isSubmittingRef.current || isExiting || isParentCompleted) {
+      return;
+    }
+    setSubmitError(null);
+    setBlockingBreakdown(null);
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    const result = await onReopenFolder(folder.id);
+
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+
+    if (!result.ok) {
+      setSubmitError(result.error);
+    }
   };
 
   const executeDiscardAction = useCallback(
@@ -308,12 +453,28 @@ export function FolderDetailDrawer({
   }, [pendingAction]);
 
   useEffect(() => {
+    if (!showCompleteConfirm) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      cancelCompleteButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [showCompleteConfirm]);
+
+  useEffect(() => {
     if (isSuspended) {
       return;
     }
 
     const getTrapContainer = (): HTMLElement | null =>
-      confirmPresence.isMounted ? confirmDialogRef.current : drawerRef.current;
+      confirmPresence.isMounted
+        ? confirmDialogRef.current
+        : completeConfirmPresence.isMounted
+          ? completeConfirmDialogRef.current
+          : drawerRef.current;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -324,6 +485,8 @@ export function FolderDetailDrawer({
         if (pendingAction !== null) {
           confirmExitReasonRef.current = 'continue';
           setPendingAction(null);
+        } else if (showCompleteConfirm) {
+          setShowCompleteConfirm(false);
         } else {
           requestAction({ type: 'close' });
         }
@@ -380,7 +543,15 @@ export function FolderDetailDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', handleFocusIn);
     };
-  }, [isSuspended, pendingAction, confirmPresence.isMounted, isExiting, requestAction]);
+  }, [
+    isSuspended,
+    pendingAction,
+    confirmPresence.isMounted,
+    showCompleteConfirm,
+    completeConfirmPresence.isMounted,
+    isExiting,
+    requestAction,
+  ]);
 
   const handleEditSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -405,6 +576,8 @@ export function FolderDetailDrawer({
 
     const result = await onSaveFolder(folder.id, {
       name: trimmedName,
+      folderType,
+      businessYear: resolvedEditBusinessYear,
       dueDate: dueResolution.dueDate,
       notes: normalizedNotes,
     });
@@ -448,6 +621,7 @@ export function FolderDetailDrawer({
         if (
           !isSuspended &&
           !confirmPresence.isMounted &&
+          !completeConfirmPresence.isMounted &&
           !isExiting &&
           event.target === event.currentTarget
         ) {
@@ -568,6 +742,115 @@ export function FolderDetailDrawer({
                 )}
               </div>
 
+              <div className="min-w-0">
+                <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
+                  Loại hồ sơ
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Loại hồ sơ"
+                  className="mt-1.5 grid grid-cols-2 gap-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={folderType === 'recurring'}
+                    disabled={isSubmitting || isParentThematic}
+                    onClick={() => setFolderType('recurring')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                      folderType === 'recurring'
+                        ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                        : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                    }`}
+                  >
+                    Thường xuyên
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={folderType === 'thematic'}
+                    disabled={isSubmitting || hasRecurringChildren}
+                    onClick={() => setFolderType('thematic')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                      folderType === 'thematic'
+                        ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                        : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                    }`}
+                  >
+                    Chuyên đề
+                  </button>
+                </div>
+                {isParentThematic && (
+                  <p className="mt-1.5 text-[12.5px] text-slate-500">
+                    Hồ sơ con thuộc hồ sơ chuyên đề không thể chuyển sang Thường xuyên.
+                  </p>
+                )}
+                {hasRecurringChildren && (
+                  <p className="mt-1.5 text-[12.5px] text-slate-500">
+                    Đang có hồ sơ con Thường xuyên — cần chuyển loại các hồ sơ con trước.
+                  </p>
+                )}
+              </div>
+
+              {folderType === 'thematic' && (
+                <div className="min-w-0 space-y-2">
+                  <span className="block text-[14px] font-medium leading-[1.4] text-slate-800">
+                    Phạm vi năm nghiệp vụ
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Phạm vi năm nghiệp vụ của hồ sơ chuyên đề"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={thematicYearMode === 'year'}
+                      disabled={isSubmitting}
+                      onClick={() => setThematicYearMode('year')}
+                      className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        thematicYearMode === 'year'
+                          ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                          : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                      }`}
+                    >
+                      Theo năm cụ thể
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={thematicYearMode === 'multi_year'}
+                      disabled={isSubmitting}
+                      onClick={() => setThematicYearMode('multi_year')}
+                      className={`min-h-[44px] px-3 rounded-xl border text-[13.5px] whitespace-nowrap pcc-status-btn disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                        thematicYearMode === 'multi_year'
+                          ? 'border-[#2563EB] bg-blue-50/80 text-[#2563EB] font-semibold'
+                          : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                      }`}
+                    >
+                      Liên năm
+                    </button>
+                  </div>
+
+                  {thematicYearMode === 'year' && (
+                    <select
+                      id="edit-folder-business-year"
+                      aria-label="Năm nghiệp vụ của hồ sơ chuyên đề"
+                      value={String(businessYear)}
+                      disabled={isSubmitting}
+                      onChange={(event) => setBusinessYear(Number(event.target.value))}
+                      className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] tabular-nums text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+                    >
+                      {yearOptions.map((y) => (
+                        <option key={y} value={String(y)}>
+                          Năm {y}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
               <TaskDueDateField
                 idPrefix="edit-folder"
                 dueMode={dueMode}
@@ -630,6 +913,83 @@ export function FolderDetailDrawer({
             </form>
           ) : (
             <div key="folder-view-mode" className="space-y-4 pcc-mode-fade">
+              {submitError !== null && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200/90 text-[13px] font-medium text-red-700"
+                >
+                  {submitError}
+                </div>
+              )}
+
+              {blockingBreakdown !== null && (
+                <div
+                  role="alert"
+                  data-testid="folder-complete-blocked-panel"
+                  className="p-3.5 rounded-xl bg-amber-50/90 border border-amber-200 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-amber-900">
+                      <AlertTriangle
+                        className="w-4 h-4 text-amber-700 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Chưa thể kết thúc hồ sơ chuyên đề</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBlockingBreakdown(null)}
+                      aria-label="Đóng thông báo mục còn mở"
+                      className="text-[12px] font-semibold text-amber-800 hover:underline shrink-0"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                  <p className="text-[12.5px] text-amber-800 leading-relaxed">
+                    Cần hoàn thành hoặc hủy toàn bộ các mục còn mở dưới đây trước khi kết thúc hồ sơ:
+                  </p>
+                  <ul className="space-y-1 text-[13px] text-amber-950 tabular-nums list-disc list-inside">
+                    {blockingBreakdown.openChildThematicFoldersCount > 0 && (
+                      <li>
+                        <strong>{blockingBreakdown.openChildThematicFoldersCount}</strong> hồ sơ con chuyên đề đang mở
+                      </li>
+                    )}
+                    {blockingBreakdown.openTasksCount > 0 && (
+                      <li>
+                        <strong>{blockingBreakdown.openTasksCount}</strong> công việc chưa hoàn thành
+                      </li>
+                    )}
+                    {blockingBreakdown.openActiveSubtasksCount > 0 && (
+                      <li>
+                        <strong>{blockingBreakdown.openActiveSubtasksCount}</strong> công việc con đang mở
+                      </li>
+                    )}
+                    {blockingBreakdown.scheduledEventsCount > 0 && (
+                      <li>
+                        <strong>{blockingBreakdown.scheduledEventsCount}</strong> sự kiện đang lên lịch
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {isClosedScope && (
+                <div
+                  data-testid="folder-closed-readonly-banner"
+                  className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2 text-[13px] text-emerald-900 leading-relaxed"
+                >
+                  <Lock
+                    className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isParentCompleted
+                      ? 'Hồ sơ lớn đã kết thúc nên toàn bộ phạm vi bên dưới đang ở chế độ chỉ đọc. Hãy mở lại hồ sơ lớn trước khi chỉnh sửa.'
+                      : 'Hồ sơ chuyên đề đã kết thúc (chỉ đọc) để bảo toàn lịch sử. Nhấn “Mở lại hồ sơ” nếu cần bổ sung hoặc cập nhật.'}
+                  </span>
+                </div>
+              )}
+
               {/* Overview section */}
               <div className="space-y-3">
                 <div>
@@ -641,7 +1001,32 @@ export function FolderDetailDrawer({
                       {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
                     </span>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-testid="folder-detail-type-badge"
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[12px] font-semibold leading-[1.4] ${
+                        folder.folderType === 'thematic'
+                          ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {folder.folderType === 'recurring'
+                        ? FOLDER_TYPE_LABEL.recurring
+                        : folder.businessYear !== null
+                          ? `${FOLDER_TYPE_LABEL.thematic} · Năm ${folder.businessYear}`
+                          : `${FOLDER_TYPE_LABEL.thematic} · Liên năm`}
+                    </span>
+                    {isFolderCompleted && (
+                      <span
+                        data-testid="folder-detail-completed-badge"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-200 bg-emerald-50 text-[12px] font-semibold leading-[1.4] text-emerald-700"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Đã kết thúc</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
                     {parentFolder !== null && (
                       <>
                         <span>
@@ -669,6 +1054,16 @@ export function FolderDetailDrawer({
                         Tạo {formatCreatedAtVietnam(folder.createdAt)}
                       </span>
                     </span>
+                    {folder.completedAt !== null && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="text-emerald-700 font-medium tabular-nums">
+                          Kết thúc {formatCreatedAtVietnam(folder.completedAt)}
+                        </span>
+                      </>
+                    )}
                   </div>
                   {folder.notes.length > 0 && (
                     <p className="mt-2 text-[13px] text-slate-600 leading-relaxed">
@@ -710,15 +1105,15 @@ export function FolderDetailDrawer({
 
                   <div className="grid grid-cols-3 gap-2 pt-1 text-[12px] tabular-nums">
                     <div>
-                      <span className="text-slate-500 block">Tổng số</span>
+                      <span className="text-slate-500 block">Công việc</span>
                       <span className="text-[15px] font-bold text-slate-900">
-                        {totalCount}
+                        {completedCount}/{totalCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Hoàn thành</span>
-                      <span className="text-[15px] font-bold text-emerald-600">
-                        {completedCount}
+                      <span className="text-slate-500 block">Sự kiện</span>
+                      <span className="text-[15px] font-bold text-slate-900">
+                        {completedEventCount}/{activeEventCount}
                       </span>
                     </div>
                     <div>
@@ -734,40 +1129,42 @@ export function FolderDetailDrawer({
                   </div>
                 </div>
 
-                {/* Quick actions */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isExiting}
-                    onClick={() => onOpenCreateTaskInFolder(folder.id)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                  >
-                    <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
-                    <span>Công việc</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isExiting}
-                    onClick={() => onOpenCreateEventInFolder(folder.id)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                  >
-                    <CalendarClock className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
-                    <span>Sự kiện</span>
-                  </button>
-
-                  {isRootFolder && (
+                {/* Quick actions (hidden when folder scope is closed) */}
+                {!isClosedScope && (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={isExiting}
-                      onClick={() => onOpenCreateChildFolder(folder.id)}
+                      disabled={isExiting || isSubmitting}
+                      onClick={() => onOpenCreateTaskInFolder(folder.id)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                      <span>Công việc</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isExiting || isSubmitting}
+                      onClick={() => onOpenCreateEventInFolder(folder.id)}
                       className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                     >
-                      <FolderPlus className="w-4 h-4 text-slate-600" aria-hidden="true" />
-                      <span>Hồ sơ con</span>
+                      <CalendarClock className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
+                      <span>Sự kiện</span>
                     </button>
-                  )}
-                </div>
+
+                    {isRootFolder && (
+                      <button
+                        type="button"
+                        disabled={isExiting || isSubmitting}
+                        onClick={() => onOpenCreateChildFolder(folder.id)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      >
+                        <FolderPlus className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                        <span>Hồ sơ con</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Child folders section (only for root folders) */}
@@ -961,6 +1358,7 @@ export function FolderDetailDrawer({
                   <ul className="mt-2 divide-y divide-slate-100">
                     {folderEvents.map((eventItem) => {
                       const isEventDone = eventItem.status === 'completed';
+                      const isEventCancelled = eventItem.status === 'cancelled';
                       const timeText = eventItem.isAllDay
                         ? 'Cả ngày'
                         : `${eventItem.startTime ?? ''} – ${eventItem.endTime ?? ''}`;
@@ -977,6 +1375,8 @@ export function FolderDetailDrawer({
                             <span className="mt-0.5 shrink-0" aria-hidden="true">
                               {isEventDone ? (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              ) : isEventCancelled ? (
+                                <XCircle className="w-4 h-4 text-slate-400" />
                               ) : (
                                 <CalendarClock className="w-4 h-4 text-[#2563EB]" />
                               )}
@@ -985,7 +1385,7 @@ export function FolderDetailDrawer({
                               <div className="flex items-baseline justify-between gap-2">
                                 <p
                                   className={`text-[14px] font-medium truncate ${
-                                    isEventDone
+                                    isEventDone || isEventCancelled
                                       ? 'line-through text-slate-500'
                                       : 'text-slate-900'
                                   }`}
@@ -1001,7 +1401,9 @@ export function FolderDetailDrawer({
                                   className={
                                     isEventDone
                                       ? 'text-emerald-700 font-medium'
-                                      : 'text-[#2563EB] font-medium'
+                                      : isEventCancelled
+                                        ? 'text-slate-500 font-medium'
+                                        : 'text-[#2563EB] font-medium'
                                   }
                                 >
                                   {EVENT_STATUS_LABEL[eventItem.status]}
@@ -1051,6 +1453,61 @@ export function FolderDetailDrawer({
               {isSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
             </button>
           </div>
+        ) : isFolderCompleted ? (
+          <div
+            className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center shrink-0"
+            style={{
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="folder-reopen-button"
+              disabled={isExiting || isSubmitting || isParentCompleted}
+              onClick={() => void handleReopenFolderClick()}
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-[#2563EB] bg-white hover:bg-blue-50 active:bg-blue-100/80 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-[#2563EB] whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              <RotateCcw className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <span>
+                {isSubmitting
+                  ? 'Đang xử lý...'
+                  : isParentCompleted
+                    ? 'Cần mở lại hồ sơ lớn trước'
+                    : 'Mở lại hồ sơ'}
+              </span>
+            </button>
+          </div>
+        ) : folder.folderType === 'thematic' && !isParentCompleted ? (
+          <div
+            className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2 shrink-0"
+            style={{
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="folder-complete-button"
+              disabled={isExiting || isSubmitting}
+              onClick={() => {
+                setSubmitError(null);
+                setBlockingBreakdown(null);
+                setShowCompleteConfirm(true);
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700"
+            >
+              <CheckCircle2 className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <span>{isSubmitting ? 'Đang xử lý...' : 'Kết thúc hồ sơ'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExiting || isSubmitting}
+              onClick={startEditing}
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
+              <span>Chỉnh sửa</span>
+            </button>
+          </div>
         ) : (
           <div
             className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center shrink-0"
@@ -1060,13 +1517,70 @@ export function FolderDetailDrawer({
           >
             <button
               type="button"
-              disabled={isExiting}
+              disabled={isExiting || isClosedScope}
               onClick={startEditing}
               className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
               <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
               <span>Chỉnh sửa</span>
             </button>
+          </div>
+        )}
+
+        {completeConfirmPresence.isMounted && (
+          <div
+            className={`absolute inset-0 z-10 bg-slate-900/35 flex items-center justify-center p-4 ${
+              completeConfirmPresence.state === 'ENTERING'
+                ? 'pcc-backdrop-enter'
+                : completeConfirmPresence.state === 'EXITING'
+                  ? 'pcc-backdrop-exit pointer-events-none'
+                  : ''
+            }`}
+          >
+            <div
+              ref={completeConfirmDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="folder-complete-confirm-title"
+              onAnimationEnd={completeConfirmPresence.handleAnimationEnd}
+              className={`w-full max-w-[340px] rounded-2xl bg-white border border-slate-200 shadow-lg p-5 ${
+                completeConfirmPresence.state === 'ENTERING'
+                  ? 'pcc-dialog-enter'
+                  : completeConfirmPresence.state === 'EXITING'
+                    ? 'pcc-dialog-exit'
+                    : ''
+              }`}
+            >
+              <h3
+                id="folder-complete-confirm-title"
+                className="text-[15px] font-semibold text-slate-900"
+              >
+                Kết thúc hồ sơ chuyên đề?
+              </h3>
+              <p className="mt-1.5 text-[13px] text-slate-600 leading-relaxed">
+                Hồ sơ và toàn bộ dữ liệu bên trong sẽ chuyển sang chế độ chỉ đọc để bảo toàn lịch sử. Bạn vẫn có thể mở lại hồ sơ khi cần.
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  ref={cancelCompleteButtonRef}
+                  type="button"
+                  disabled={completeConfirmPresence.state === 'EXITING'}
+                  onClick={() => setShowCompleteConfirm(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  data-testid="folder-complete-confirm-submit"
+                  disabled={completeConfirmPresence.state === 'EXITING'}
+                  onClick={() => void handleConfirmCompleteFolder()}
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700"
+                >
+                  Xác nhận kết thúc
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

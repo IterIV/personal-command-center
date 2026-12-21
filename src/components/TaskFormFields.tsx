@@ -248,7 +248,11 @@ export function TaskFolderField({
       >
         <option value="">{emptyLabel}</option>
         {folderOptions.map((option) => (
-          <option key={option.id} value={option.id}>
+          <option
+            key={option.id}
+            value={option.id}
+            disabled={option.isClosedScope && option.id !== folderId}
+          >
             {option.label}
           </option>
         ))}
@@ -262,6 +266,56 @@ export function TaskFolderField({
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+interface BusinessYearFieldProps {
+  id: string;
+  businessYear: number;
+  availableYears: number[];
+  disabled?: boolean;
+  onChangeBusinessYear: (year: number) => void;
+}
+
+export function BusinessYearField({
+  id,
+  businessYear,
+  availableYears,
+  disabled = false,
+  onChangeBusinessYear,
+}: BusinessYearFieldProps) {
+  const options = availableYears.includes(businessYear)
+    ? availableYears
+    : [businessYear, ...availableYears].sort((a, b) => b - a);
+
+  return (
+    <div className="min-w-0">
+      <label
+        htmlFor={id}
+        className="block text-[14px] font-medium leading-[1.4] text-slate-800"
+      >
+        Năm nghiệp vụ <span className="text-red-600">*</span>
+      </label>
+      <select
+        id={id}
+        name="businessYear"
+        value={String(businessYear)}
+        disabled={disabled}
+        onChange={(event) => {
+          const parsed = Number(event.target.value);
+          if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) {
+            onChangeBusinessYear(parsed);
+          }
+        }}
+        className="mt-1.5 w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-[16px] leading-[1.5] tabular-nums text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20"
+      >
+        {options.map((year) => (
+          <option key={year} value={String(year)}>
+            Năm {year}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

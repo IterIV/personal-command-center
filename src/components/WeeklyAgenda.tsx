@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CheckCircle2,
   CheckSquare,
+  XCircle,
 } from 'lucide-react';
 import type { AgendaItem, AgendaScope, IsoDateString } from '../types/dashboard';
 import {
@@ -64,7 +65,8 @@ export function WeeklyAgenda({
             if (isEvent) {
               onSelectEvent(item.id, event.currentTarget);
             } else {
-              onSelectTask(item.id, event.currentTarget);
+              // Subtask rows open their parent task drawer (R08: checklist lives there).
+              onSelectTask(item.parentTaskId ?? item.id, event.currentTarget);
             }
           }}
           aria-label={
@@ -78,6 +80,8 @@ export function WeeklyAgenda({
             {isEvent ? (
               item.eventStatus === 'completed' ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              ) : item.eventStatus === 'cancelled' ? (
+                <XCircle className="w-4 h-4 text-slate-400" />
               ) : (
                 <CalendarClock className="w-4 h-4 text-[#2563EB]" />
               )
@@ -106,7 +110,9 @@ export function WeeklyAgenda({
                   isEvent
                     ? item.eventStatus === 'completed'
                       ? 'text-emerald-600 font-medium'
-                      : 'text-[#2563EB] font-medium'
+                      : item.eventStatus === 'cancelled'
+                        ? 'text-slate-400 font-medium line-through'
+                        : 'text-[#2563EB] font-medium'
                     : item.isOverdue
                       ? 'text-red-600 font-semibold'
                       : item.isDone
