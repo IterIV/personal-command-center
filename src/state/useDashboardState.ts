@@ -1,3 +1,4 @@
+import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildAgendaItems,
@@ -149,7 +150,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   );
 
   const [selectedBusinessYear, setSelectedBusinessYear] =
-    useState<BusinessYearFilter>(() => Number(getTodayIsoInVietnam().slice(0, 4)));
+    useState<BusinessYearFilter>(() => businessYearOf(getTodayIsoInVietnam()));
   const hasUserSelectedYearRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('all');
@@ -305,7 +306,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           setWeekStartMonday(getWeekStartMonday(serverToday));
           setSelectedDate(serverToday);
           if (!hasUserSelectedYearRef.current) {
-            setSelectedBusinessYear(Number(serverToday.slice(0, 4)));
+            setSelectedBusinessYear(businessYearOf(serverToday));
           }
         }
       } catch (error) {
@@ -1242,7 +1243,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     [dataset.folders, dataset.tasks, dataset.events, today],
   );
 
-  const priorBusinessYear = useMemo(() => Number(today.slice(0, 4)) - 1, [today]);
+  const priorBusinessYear = useMemo(() => businessYearOf(today) - 1, [today]);
 
   const priorYearOverdueCount = useMemo(
     () => countPriorYearOverdueTasks(dataset.tasks, today, selectedBusinessYear),

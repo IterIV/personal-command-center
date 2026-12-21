@@ -19,7 +19,8 @@
     "auth:hash-pin": "tsx server/scripts/hash-pin.ts",
     "auth:unlock": "tsx server/scripts/unlock-auth.ts",
     "auth:test": "tsx server/scripts/test-auth-security.ts",
-    "business:test": "tsx server/scripts/test-business-api.ts"
+    "business:test": "tsx server/scripts/test-business-api.ts",
+    "calendar:test": "tsx server/scripts/test-business-calendar.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -54,6 +54,12 @@ export function TaskPanel({
     onChangeSort(sortBy === 'priority' ? 'dueDate' : 'priority');
   };
 
+  // R16: these lists hide completed units, so an empty list means "nothing left".
+  const hidesCompleted =
+    activeKpiFilter !== null
+      ? activeKpiFilter !== 'completed_week'
+      : activeTab === 'today' || activeTab === 'upcoming' || activeTab === 'priority';
+
   return (
     <section
       aria-label="Danh sách công việc"
@@ -114,12 +120,16 @@ export function TaskPanel({
           <p className="text-[14px] font-medium text-slate-600">
             {totalTaskCount === 0
               ? 'Chưa có công việc nào.'
-              : 'Không có công việc phù hợp với bộ lọc hiện tại.'}
+              : hidesCompleted
+                ? 'Không còn việc đến hạn.'
+                : 'Không có công việc phù hợp với bộ lọc hiện tại.'}
           </p>
           <p className="mt-1 text-[12.5px] text-slate-400">
             {totalTaskCount === 0
               ? 'Nhấn Tạo mới ở góc trên để thêm công việc đầu tiên.'
-              : 'Chọn tab khác hoặc bỏ lọc chỉ số để xem toàn bộ danh sách.'}
+              : hidesCompleted
+                ? 'Mục đã hoàn thành được ẩn ở danh sách này; xem ở tab Tất cả.'
+                : 'Chọn tab khác hoặc bỏ lọc chỉ số để xem toàn bộ danh sách.'}
           </p>
         </div>
       ) : (

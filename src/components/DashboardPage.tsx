@@ -1,3 +1,4 @@
+import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react';
 import {
@@ -747,7 +748,7 @@ export function DashboardPage({
 
   const defaultModalBusinessYear =
     selectedBusinessYear === 'all'
-      ? Number(today.slice(0, 4))
+      ? businessYearOf(today)
       : selectedBusinessYear;
 
   return (
@@ -982,6 +983,7 @@ export function DashboardPage({
           key={renderedEvent.id}
           eventItem={renderedEvent}
           availableBusinessYears={availableBusinessYears}
+          today={today}
           isFolderClosed={isFolderInClosedScope(
             allFolders,
             renderedEvent.folderId,

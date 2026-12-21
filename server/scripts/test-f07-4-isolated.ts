@@ -594,7 +594,8 @@ async function main(): Promise<void> {
     assert.equal(week.period.isPastPeriod, false);
     assert.equal(week.cutoffAt, week.reportAsOfTs, 'running period → cutoff = reportAsOfTs');
     const month = await report('periodType=month');
-    assert.equal(month.period.fromDate.endsWith('-01'), true);
+    assert.equal(month.period.fromDate.endsWith('-15'), true, 'R15 reporting month starts on the 15th');
+    assert.equal(month.period.toDate.endsWith('-14'), true, 'R15 reporting month ends on the 14th');
     const journalAfter = (await admin(`SELECT count(*)::int AS n FROM public.work_lifecycle_events`))[0].n as number;
     assert.equal(journalAfter, journalBefore, 'reports are read-only');
     const grants = await admin(

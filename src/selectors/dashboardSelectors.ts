@@ -1,3 +1,4 @@
+import { businessYearOf } from '../utils/businessCalendar.ts';
 import type {
   AgendaItem,
   AgendaScope,
@@ -116,7 +117,7 @@ export function buildAvailableBusinessYears(
   events: CalendarEvent[],
   today: IsoDateString,
 ): number[] {
-  const currentYear = Number(today.slice(0, 4));
+  const currentYear = businessYearOf(today);
   const years = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
   for (const folder of folders) {
     if (folder.businessYear !== null) {
@@ -223,7 +224,7 @@ export function countPriorYearOverdueTasks(
   today: IsoDateString,
   selectedYear: BusinessYearFilter,
 ): number {
-  const currentYear = Number(today.slice(0, 4));
+  const currentYear = businessYearOf(today);
   if (selectedYear !== currentYear) {
     return 0;
   }
@@ -676,8 +677,12 @@ export function filterAndSortTaskDisplayUnits(
 
   switch (activeTab) {
     case 'today':
+      // R16 (UAT-05): completed units stay in U_today for the KPI (X/Y) but are
+      // not displayed; computeKpiMetrics reads buildDayUnits directly.
       return sortDisplayUnits(
-        buildDayUnits(tasks, subtasksByTaskId, today, today),
+        buildDayUnits(tasks, subtasksByTaskId, today, today).filter(
+          (u) => !u.isDone,
+        ),
         sortBy,
       );
     case 'priority':
@@ -759,7 +764,7 @@ export function doesTaskMatchCurrentFilter(
 
   switch (activeTab) {
     case 'today':
-      return task.dueDate === today;
+      return task.status !== 'done' && task.dueDate === today;
     case 'priority':
       return (
         task.status !== 'done' &&

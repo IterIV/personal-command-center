@@ -26,6 +26,14 @@ import type {
 } from '../types/report';
 import { EVENT_STATUS_LABEL } from '../selectors/dashboardSelectors';
 import { addDays, formatCreatedAtVietnam, getWeekStartMonday } from '../utils/dateUtils';
+import {
+  businessYearOf,
+  formatBusinessYearLabel,
+  formatReportingMonthLabel,
+  reportingMonthOf,
+  reportingMonthRange,
+  shiftReportingMonth,
+} from '../utils/businessCalendar';
 
 const MAX_CUSTOM_RANGE_DAYS = 1827;
 
@@ -50,11 +58,9 @@ function formatDmy(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 }
 
+/** R15: move by whole reporting months (15th–14th); returns the period's last day. */
 function shiftMonth(anchor: string, delta: number): string {
-  const year = Number(anchor.slice(0, 4));
-  const monthIndex = Number(anchor.slice(5, 7)) - 1 + delta;
-  const shifted = new Date(Date.UTC(year, monthIndex, 1));
-  return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  return reportingMonthRange(shiftReportingMonth(reportingMonthOf(anchor), delta)).to;
 }
 
 function diffDays(from: string, to: string): number {
@@ -72,7 +78,7 @@ export function ReportPanel({
 }: ReportPanelProps) {
   const [periodType, setPeriodType] = useState<ReportPeriodType>('week');
   const [anchor, setAnchor] = useState<string>(today);
-  const [year, setYear] = useState<number>(Number(today.slice(0, 4)));
+  const [year, setYear] = useState<number>(businessYearOf(today));
   const [yearMode, setYearMode] = useState<YearMode>('business');
   const [customFrom, setCustomFrom] = useState<string>(addDays(today, -6));
   const [customTo, setCustomTo] = useState<string>(today);
@@ -193,8 +199,8 @@ export function ReportPanel({
 
   const handleCurrent = useCallback(() => {
     setAnchor(today);
-    setYear(Number(today.slice(0, 4)));
-  }, [today]);
+    setYear(yearMode === 'business' ? businessYearOf(today) : Number(today.slice(0, 4)));
+  }, [today, yearMode]);
 
   const localLabel = useMemo((): string => {
     if (periodType === 'week') {
@@ -202,10 +208,10 @@ export function ReportPanel({
       return `Tuần ${formatDmy(start).slice(0, 5)} – ${formatDmy(addDays(start, 6))}`;
     }
     if (periodType === 'month') {
-      return `Tháng ${anchor.slice(5, 7)}/${anchor.slice(0, 4)}`;
+      return formatReportingMonthLabel(reportingMonthOf(anchor));
     }
     if (periodType === 'year') {
-      return yearMode === 'business' ? `Năm nghiệp vụ ${year}` : `Năm dương lịch ${year}`;
+      return yearMode === 'business' ? formatBusinessYearLabel(year) : `Năm dương lịch ${year}`;
     }
     return customError === null ? `${formatDmy(customFrom)} – ${formatDmy(customTo)}` : 'Kỳ tùy chọn';
   }, [periodType, anchor, year, yearMode, customFrom, customTo, customError]);
@@ -213,7 +219,7 @@ export function ReportPanel({
   const caption = useMemo((): string | null => {
     if (report === null) return null;
     if (report.period.filterKind === 'business_year') {
-      return `Lũy kế tính đến ${formatDmy(report.asOfDate)} · không giới hạn ngày dương lịch`;
+      return `Lũy kế tính đến ${formatDmy(report.asOfDate)} · không lọc theo ngày hoàn thành`;
     }
     return report.period.isPastPeriod
       ? 'Kết quả tại cuối kỳ'

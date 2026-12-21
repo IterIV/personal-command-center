@@ -84,14 +84,27 @@ function expectBadRequest(fn: () => unknown, label: string): void {
   assert.equal(week.fromDate, '2026-12-21'); // Monday-start
   assert.equal(week.toDate, '2026-12-27');
   const month = resolveReportPeriod(parseReportQuery({ periodType: 'month', from: '2028-02-10' }), '2026-12-21');
-  assert.equal(month.toDate, '2028-02-29'); // leap-year end
+  assert.equal(month.fromDate, '2028-01-15'); // R15: reporting month 15th–14th
+  assert.equal(month.toDate, '2028-02-14');
+  assert.equal(month.period.label, 'Tháng 02/2028 (15/01 – 14/02)');
+  const monthBoundary = resolveReportPeriod(parseReportQuery({ periodType: 'month', from: '2026-12-15' }), '2026-12-21');
+  assert.equal(monthBoundary.fromDate, '2026-12-15');
+  assert.equal(monthBoundary.toDate, '2027-01-14');
+  const monthEnd = resolveReportPeriod(parseReportQuery({ periodType: 'month', from: '2026-12-14' }), '2026-12-21');
+  assert.equal(monthEnd.fromDate, '2026-11-15');
+  assert.equal(monthEnd.toDate, '2026-12-14');
   const biz = resolveReportPeriod(parseReportQuery({ periodType: 'year', businessYear: '2026' }), '2026-12-21');
   assert.equal(biz.period.filterKind, 'business_year');
   assert.equal(biz.period.fromDate, null);
   assert.equal(biz.period.toDate, null);
   assert.equal(biz.period.yearMode, 'business');
   const bizDefault = resolveReportPeriod(parseReportQuery({ periodType: 'year' }), '2026-12-21');
-  assert.equal(bizDefault.businessYear, 2026);
+  assert.equal(bizDefault.businessYear, 2027); // R14: 21/12/2026 ∈ business year 2027
+  assert.equal(bizDefault.period.label, 'Năm nghiệp vụ 2027 (15/12/2026 – 14/12/2027)');
+  assert.equal(
+    resolveReportPeriod(parseReportQuery({ periodType: 'year' }), '2026-12-14').businessYear,
+    2026,
+  );
   const cal = resolveReportPeriod(parseReportQuery({ periodType: 'year', yearMode: 'calendar', businessYear: '2025' }), '2026-12-21');
   assert.equal(cal.period.filterKind, 'date_range');
   assert.equal(cal.fromDate, '2025-01-01');
@@ -113,6 +126,7 @@ function expectBadRequest(fn: () => unknown, label: string): void {
     ['week with businessYear', { periodType: 'week', businessYear: '2026' }],
     ['week with yearMode', { periodType: 'week', yearMode: 'calendar' }],
     ['week with wrong to', { periodType: 'week', from: '2026-12-21', to: '2026-12-26' }],
+    ['month with calendar-month to', { periodType: 'month', from: '2026-12-21', to: '2026-12-31' }],
     ['business year with from/to', { periodType: 'year', yearMode: 'business', from: '2026-01-01', to: '2026-12-31' }],
     ['calendar year with to', { periodType: 'year', yearMode: 'calendar', to: '2026-12-31' }],
     ['calendar from outside year', { periodType: 'year', yearMode: 'calendar', businessYear: '2026', from: '2025-05-05' }],

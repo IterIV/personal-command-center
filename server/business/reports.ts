@@ -5,6 +5,13 @@ import {
   isValidIsoDateString,
 } from '../../src/utils/dateUtils.ts';
 import {
+  businessYearOf,
+  formatBusinessYearLabel,
+  formatReportingMonthLabel,
+  reportingMonthOf,
+  reportingMonthRange,
+} from '../../src/utils/businessCalendar.ts';
+import {
   buildOverdueUnits,
   computeFolderProgress,
   filterDataByBusinessYear,
@@ -169,11 +176,6 @@ function formatDm(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 }
 
-function lastDayOfMonth(year: number, month: number): string {
-  const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
 function diffDays(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 }
@@ -197,12 +199,15 @@ export function resolveReportPeriod(
     const anchor = query.from ?? today;
     let fromDate: string;
     let toDate: string;
+    let monthLabel = '';
     if (periodType === 'week') {
       fromDate = getWeekStartMonday(anchor);
       toDate = addDays(fromDate, 6);
     } else {
-      fromDate = `${anchor.slice(0, 7)}-01`;
-      toDate = lastDayOfMonth(Number(anchor.slice(0, 4)), Number(anchor.slice(5, 7)));
+      // R15: reporting month = [15 of previous month, 14 of current month].
+      const reportingMonth = reportingMonthOf(anchor);
+      ({ from: fromDate, to: toDate } = reportingMonthRange(reportingMonth));
+      monthLabel = formatReportingMonthLabel(reportingMonth);
     }
     forbid(
       query.to !== undefined && query.to !== toDate,
@@ -222,7 +227,7 @@ export function resolveReportPeriod(
         label:
           periodType === 'week'
             ? `Tuần ${formatDm(fromDate)} – ${formatDmy(toDate)}`
-            : `Tháng ${fromDate.slice(5, 7)}/${fromDate.slice(0, 4)}`,
+            : monthLabel,
       },
     };
   }
@@ -266,7 +271,7 @@ export function resolveReportPeriod(
       query.from !== undefined || query.to !== undefined,
       'Báo cáo năm nghiệp vụ không dùng from/to (R13).',
     );
-    const year = query.businessYear ?? Number(today.slice(0, 4));
+    const year = query.businessYear ?? businessYearOf(today);
     return {
       fromDate: null,
       toDate: null,
@@ -278,7 +283,7 @@ export function resolveReportPeriod(
         businessYear: year,
         fromDate: null,
         toDate: null,
-        label: `Năm nghiệp vụ ${year}`,
+        label: formatBusinessYearLabel(year),
       },
     };
   }

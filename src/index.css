@@ -306,3 +306,20 @@
     transform: none !important;
   }
 }
+
+/* UAT-04 / Baseline A1-03: drawers and modals never pan or rubber-band sideways
+   (iPad Safari / Home Screen). `overflow-y:auto` alone computes overflow-x:auto. */
+.pcc-panel-lock-x {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
+}
+
+.pcc-scroll-y {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
+}

@@ -1,3 +1,4 @@
+import { businessYearOf } from '../utils/businessCalendar';
 import type { DashboardDataset, IsoDateString } from '../types/dashboard';
 import { addDays } from '../utils/dateUtils';
 
@@ -10,7 +11,7 @@ import { addDays } from '../utils/dateUtils';
  */
 export function createMockDashboardData(today: IsoDateString): DashboardDataset {
   const baseCreatedAt = `${addDays(today, -3)}T09:00:00+07:00`;
-  const currentYear = Number(today.slice(0, 4));
+  const currentYear = businessYearOf(today);
 
   const folders = [
     // 4 Hồ sơ lớn (parentId: null)

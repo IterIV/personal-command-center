@@ -1,3 +1,6 @@
+import { CancelConfirmDialog } from './CancelConfirmDialog';
+import { businessYearOf } from '../utils/businessCalendar';
+import { usePastBusinessYearGuard } from './PastBusinessYearGuard';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import { Ban, Calendar, FolderClosed, Lock, Pencil, RotateCcw, X } from 'lucide-react';
@@ -441,6 +444,8 @@ export function TaskDetailDrawer({
       ? 'Công việc đã hủy. Khôi phục công việc để thao tác với việc con.'
       : 'Công việc đã hoàn thành. Mở lại công việc để thêm hoặc sửa việc con.';
 
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+
   const handleQuickStatusChange = async (nextStatus: TaskStatus) => {
     if (isSubmittingRef.current || isFolderClosed || nextStatus === task.status) {
       return;
@@ -476,8 +481,10 @@ export function TaskDetailDrawer({
     }
   };
 
-  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const pastYear = usePastBusinessYearGuard(today, 'lưu');
+
+  const handleFormSubmit = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
 
     if (isSubmittingRef.current) {
       return;
@@ -490,6 +497,16 @@ export function TaskDetailDrawer({
       if (!isTitleValid) {
         titleInputRef.current?.focus();
       }
+      return;
+    }
+
+    if (
+      pastYear.check(
+        businessYear !== task.businessYear ? businessYear : null,
+        () => void handleFormSubmit(),
+        () => setBusinessYear(businessYearOf(today)),
+      )
+    ) {
       return;
     }
 
@@ -558,7 +575,7 @@ export function TaskDetailDrawer({
         aria-modal="true"
         aria-labelledby="task-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
+        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
       >
         <div
           className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
@@ -597,7 +614,7 @@ export function TaskDetailDrawer({
           >
             <fieldset
               disabled={isSubmitting}
-              className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 min-w-0 disabled:opacity-80"
+              className="px-4 py-4 space-y-4 pcc-scroll-y flex-1 min-h-0 min-w-0 disabled:opacity-80"
             >
               {submitError !== null && (
                 <div
@@ -793,7 +810,7 @@ export function TaskDetailDrawer({
             key="task-view-mode"
             className="flex flex-col flex-1 min-h-0 pcc-mode-fade"
           >
-            <div className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
+            <div className="px-4 py-4 space-y-4 pcc-scroll-y flex-1 min-h-0">
               {submitError !== null && (
                 <div
                   role="alert"
@@ -919,8 +936,12 @@ export function TaskDetailDrawer({
                   <button
                     type="button"
                     disabled={isSubmitting || isExiting || isFolderClosed}
-                    onClick={() => void handleQuickStatusChange('cancelled')}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-[14px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                    data-testid="task-cancel-button"
+                    onClick={() => {
+                      setSubmitError(null);
+                      setShowCancelConfirm(true);
+                    }}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 hover:bg-red-800 active:bg-red-900 text-[14px] font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-700"
                   >
                     <Ban className="w-4 h-4" aria-hidden="true" />
                     <span>Hủy công việc</span>
@@ -1097,6 +1118,19 @@ export function TaskDetailDrawer({
             </div>
           </div>
         )}
+        {pastYear.dialog}
+        <CancelConfirmDialog
+          open={showCancelConfirm && !isExiting}
+          title="Xác nhận hủy công việc?"
+          description="Công việc sẽ chuyển sang Đã hủy, không tính vào tiến độ và có thể khôi phục. Các việc con không còn được tính."
+          confirmLabel="Xác nhận hủy"
+          busy={isSubmitting}
+          onKeep={() => setShowCancelConfirm(false)}
+          onConfirm={() => {
+            setShowCancelConfirm(false);
+            void handleQuickStatusChange('cancelled');
+          }}
+        />
       </div>
     </div>
   );

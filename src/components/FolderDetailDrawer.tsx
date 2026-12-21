@@ -1,3 +1,5 @@
+import { usePastBusinessYearGuard } from './PastBusinessYearGuard';
+import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import {
@@ -137,7 +139,7 @@ export function FolderDetailDrawer({
   const isComplete =
     isFolderCompleted || (totalCount > 0 && completedCount === totalCount);
 
-  const defaultYearNum = Number(today.slice(0, 4));
+  const defaultYearNum = businessYearOf(today);
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(folder.name);
   const [folderType, setFolderType] = useState<FolderType>(folder.folderType);
@@ -310,7 +312,7 @@ export function FolderDetailDrawer({
         ? 'multi_year'
         : 'year',
     );
-    setBusinessYear(folder.businessYear ?? Number(today.slice(0, 4)));
+    setBusinessYear(folder.businessYear ?? businessYearOf(today));
     setDueMode(getDueDateModeFromValue(folder.dueDate, today));
     setCustomDate(folder.dueDate ?? today);
     setNotes(folder.notes);
@@ -553,8 +555,10 @@ export function FolderDetailDrawer({
     requestAction,
   ]);
 
-  const handleEditSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const pastYear = usePastBusinessYearGuard(today, 'lưu');
+
+  const handleEditSubmit = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
 
     if (isSubmittingRef.current) {
       return;
@@ -567,6 +571,16 @@ export function FolderDetailDrawer({
       if (!isNameValid) {
         nameInputRef.current?.focus();
       }
+      return;
+    }
+
+    if (
+      pastYear.check(
+        resolvedEditBusinessYear !== folder.businessYear ? resolvedEditBusinessYear : null,
+        () => void handleEditSubmit(),
+        () => setBusinessYear(businessYearOf(today)),
+      )
+    ) {
       return;
     }
 
@@ -635,7 +649,7 @@ export function FolderDetailDrawer({
         aria-modal="true"
         aria-labelledby="folder-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`fixed top-0 right-0 bottom-0 w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
+        className={`fixed top-0 right-0 bottom-0 w-full max-w-[500px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
       >
         <div
           className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
@@ -665,7 +679,7 @@ export function FolderDetailDrawer({
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4">
+        <div className="flex-1 min-h-0 pcc-scroll-y px-4 py-4 space-y-4">
           {parentFolder !== null && (
             <button
               type="button"
@@ -1642,6 +1656,7 @@ export function FolderDetailDrawer({
             </div>
           </div>
         )}
+        {pastYear.dialog}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { PendingSpinner } from './PendingSpinner';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Ban, Check, ChevronDown, Lock, Plus, RotateCcw } from 'lucide-react';
@@ -230,8 +231,11 @@ export function TaskChecklist({
                       ? `Mở lại việc con: ${subtask.title}`
                       : `Hoàn thành việc con: ${subtask.title}`
                   }
-                  className="w-11 h-11 -ml-1 flex items-center justify-center shrink-0 rounded-lg disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
+                  className={`w-11 h-11 -ml-1 flex items-center justify-center shrink-0 rounded-lg ${isUpdating ? 'opacity-100' : 'disabled:opacity-55'} disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600`}
                 >
+                  {isUpdating ? (
+                    <PendingSpinner />
+                  ) : (
                   <span
                     className={`w-[19px] h-[19px] rounded-[5px] border flex items-center justify-center transition-colors ${
                       isDone ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-slate-400 bg-white'
@@ -239,6 +243,7 @@ export function TaskChecklist({
                   >
                     {isDone && <Check className="w-3.5 h-3.5 stroke-[2.75]" aria-hidden="true" />}
                   </span>
+                  )}
                 </button>
                 <div className="flex-1 min-w-0 py-1">
                   <p
@@ -259,7 +264,7 @@ export function TaskChecklist({
                     onClick={() => setConfirmCancelId(subtask.id)}
                     disabled={isUpdating}
                     aria-label={`Hủy việc con: ${subtask.title}`}
-                    className="w-11 h-11 -mr-1 flex items-center justify-center shrink-0 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600"
+                    className="w-11 h-11 -mr-1 flex items-center justify-center shrink-0 rounded-lg text-red-700 hover:bg-red-50 hover:text-red-800 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-red-700"
                   >
                     <Ban className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -286,7 +291,7 @@ export function TaskChecklist({
                         type="button"
                         onClick={() => void handleConfirmCancel(subtask)}
                         disabled={isUpdating}
-                        className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 text-[13px] font-semibold text-white hover:bg-slate-900 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-red-700 text-[13px] font-semibold text-white hover:bg-red-800 disabled:opacity-55 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                       >
                         Hủy việc con
                       </button>

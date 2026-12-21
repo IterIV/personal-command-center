@@ -1,3 +1,5 @@
+import { usePastBusinessYearGuard } from './PastBusinessYearGuard';
+import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
 import {
@@ -17,6 +19,7 @@ import type {
   CalendarEvent,
   EventStatus,
   FolderSelectOption,
+  IsoDateString,
   MutationResult,
   UpdateEventInput,
 } from '../types/dashboard';
@@ -39,6 +42,7 @@ import { BusinessYearField, TaskFolderField } from './TaskFormFields';
 interface EventDetailDrawerProps {
   eventItem: CalendarEvent;
   availableBusinessYears: number[];
+  today: IsoDateString;
   isFolderClosed?: boolean;
   folderOptions: FolderSelectOption[];
   folderLabelMap: Record<string, string>;
@@ -63,6 +67,7 @@ const FOCUSABLE_SELECTOR =
 export function EventDetailDrawer({
   eventItem,
   availableBusinessYears,
+  today,
   isFolderClosed = false,
   folderOptions,
   folderLabelMap,
@@ -502,8 +507,10 @@ export function EventDetailDrawer({
     }
   };
 
-  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const pastYear = usePastBusinessYearGuard(today, 'lưu');
+
+  const handleFormSubmit = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
 
     if (isSubmittingRef.current) {
       return;
@@ -517,6 +524,16 @@ export function EventDetailDrawer({
       if (!isTitleValid) {
         titleInputRef.current?.focus();
       }
+      return;
+    }
+
+    if (
+      pastYear.check(
+        businessYear !== eventItem.businessYear ? businessYear : null,
+        () => void handleFormSubmit(),
+        () => setBusinessYear(businessYearOf(today)),
+      )
+    ) {
       return;
     }
 
@@ -606,7 +623,7 @@ export function EventDetailDrawer({
         aria-modal="true"
         aria-labelledby="event-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden touch-auto ${panelMotionClass}`}
+        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
       >
         <div
           className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
@@ -645,7 +662,7 @@ export function EventDetailDrawer({
           >
             <fieldset
               disabled={isSubmitting}
-              className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 min-w-0 disabled:opacity-80"
+              className="px-4 py-4 space-y-4 pcc-scroll-y flex-1 min-h-0 min-w-0 disabled:opacity-80"
             >
               {submitError !== null && (
                 <div
@@ -820,7 +837,7 @@ export function EventDetailDrawer({
             key="event-view-mode"
             className="flex flex-col flex-1 min-h-0 pcc-mode-fade"
           >
-            <div className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
+            <div className="px-4 py-4 space-y-4 pcc-scroll-y flex-1 min-h-0">
               {submitError !== null && (
                 <div
                   role="alert"
@@ -976,7 +993,7 @@ export function EventDetailDrawer({
                       setSubmitError(null);
                       setShowCancelConfirm(true);
                     }}
-                    className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-red-50/70 hover:border-red-200 hover:text-red-700 active:bg-red-100/70 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-slate-600 transition-colors pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-red-700 hover:bg-red-800 active:bg-red-900 disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-white transition-colors pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-700"
                   >
                     <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Hủy sự kiện (không diễn ra)</span>
@@ -1087,7 +1104,7 @@ export function EventDetailDrawer({
                   data-testid="event-cancel-confirm-submit"
                   disabled={cancelConfirmPresence.state === 'EXITING'}
                   onClick={() => void handleQuickStatusChange('cancelled')}
-                  className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-600"
+                  className="min-h-[44px] px-4 rounded-xl bg-red-700 hover:bg-red-800 text-[13px] font-semibold text-white whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-700"
                 >
                   Xác nhận hủy
                 </button>
@@ -1154,6 +1171,7 @@ export function EventDetailDrawer({
             </div>
           </div>
         )}
+        {pastYear.dialog}
       </div>
     </div>
   );

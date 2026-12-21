@@ -1,3 +1,5 @@
+import { usePastBusinessYearGuard } from './PastBusinessYearGuard';
+import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
@@ -55,7 +57,7 @@ export function QuickEventModal({
       : null;
   const validDefaultFolder = validDefaultFolderOption?.id ?? '';
   const initialBusinessYear =
-    validDefaultFolderOption?.businessYear ?? Number(today.slice(0, 4));
+    validDefaultFolderOption?.businessYear ?? businessYearOf(today);
 
   const [title, setTitle] = useState('');
   const [date, setDate] = useState<string>(today);
@@ -76,6 +78,7 @@ export function QuickEventModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isSubmittingRef = useRef(false);
+  const pastYear = usePastBusinessYearGuard(today, 'tạo');
   const isMountedRef = useRef(true);
   const confirmExitReasonRef = useRef<'continue' | 'discard'>('continue');
   const clientRequestIdRef = useRef<string>(generateClientRequestId());
@@ -251,8 +254,8 @@ export function QuickEventModal({
     };
   }, [showUnsavedConfirm, confirmPresence.isMounted, requestClose]);
 
-  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleFormSubmit = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
 
     if (isSubmittingRef.current) {
       return;
@@ -296,6 +299,16 @@ export function QuickEventModal({
     }
 
     if (hasError) {
+      return;
+    }
+
+    if (
+      pastYear.check(
+        businessYear,
+        () => void handleFormSubmit(),
+        () => setBusinessYear(businessYearOf(today)),
+      )
+    ) {
       return;
     }
 
@@ -343,7 +356,7 @@ export function QuickEventModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-event-modal-title"
-        className="relative w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto touch-auto"
+        className="relative w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto pcc-panel-lock-x"
       >
         <div className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex flex-col gap-1 min-w-0">
@@ -375,7 +388,7 @@ export function QuickEventModal({
         >
           <fieldset
             disabled={isSubmitting}
-            className="px-4 py-4 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 min-w-0 disabled:opacity-80"
+            className="px-4 py-4 space-y-4 pcc-scroll-y flex-1 min-h-0 min-w-0 disabled:opacity-80"
           >
             {submitError !== null && (
               <div
@@ -452,7 +465,7 @@ export function QuickEventModal({
                 if (!hasEditedYear && isValidIsoDateString(val)) {
                   const selectedFolder = folderOptions.find((o) => o.id === folderId);
                   if (!selectedFolder || selectedFolder.businessYear === null) {
-                    setBusinessYear(Number(val.slice(0, 4)));
+                    setBusinessYear(businessYearOf(val));
                   }
                 }
               }}
@@ -508,7 +521,7 @@ export function QuickEventModal({
                   if (opt && opt.businessYear !== null) {
                     setBusinessYear(opt.businessYear);
                   } else if (isValidIsoDateString(date)) {
-                    setBusinessYear(Number(date.slice(0, 4)));
+                    setBusinessYear(businessYearOf(date));
                   }
                 }
               }}
@@ -643,6 +656,7 @@ export function QuickEventModal({
             </div>
           </div>
         )}
+        {pastYear.dialog}
       </div>
     </div>
   );

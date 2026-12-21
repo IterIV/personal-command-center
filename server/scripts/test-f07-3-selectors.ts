@@ -109,7 +109,7 @@ function listCount(
   assert.equal(k0.totalDueToday, 4, 'Y = s1,s2,s4 + p2 (cancelled child/parent excluded)');
   assert.equal(k0.completedDueToday, 0);
   assert.equal(k0.dueToday, 4);
-  assert.equal(listCount(tasks, subs, 'today', null), k0.totalDueToday, 'Tab Hôm nay rows == Y');
+  assert.equal(listCount(tasks, subs, 'today', null), k0.dueToday, 'R16: Tab Hôm nay rows == open units (Y - X)');
   assert.equal(listCount(tasks, subs, 'today', 'due_today'), k0.dueToday, 'KPI 1 rows == Y - X');
 
   // Tick s1 only: Y invariant, X+1, dueToday-1, rows follow
@@ -119,7 +119,8 @@ function listCount(
   assert.equal(k1.completedDueToday, 1);
   assert.equal(k1.dueToday, k0.dueToday - 1);
   assert.equal(k1.completedDueToday + k1.dueToday, k1.totalDueToday, 'X + dueToday = Y');
-  assert.equal(listCount(tasks, ticked, 'today', null), k1.totalDueToday);
+  assert.equal(listCount(tasks, ticked, 'today', null), k1.dueToday, 'R16: ticked unit leaves the list');
+  assert.equal(computeKpiMetrics(tasks, TODAY, ticked).totalDueToday, k0.totalDueToday, 'R16: KPI Y unchanged by hiding');
   assert.equal(listCount(tasks, ticked, 'today', 'due_today'), k1.dueToday);
 
   // Untick restores exactly
@@ -146,9 +147,19 @@ function listCount(
   const cancelP1 = tasks.map((t) => (t.id === 'p1' ? { ...t, status: 'cancelled' as const } : t));
   const k4 = computeKpiMetrics(cancelP1, TODAY, subs);
   assert.equal(k4.totalDueToday, k0.totalDueToday - 2, 'T7: children of cancelled parent leave U_today');
-  assert.equal(listCount(cancelP1, subs, 'today', null), k4.totalDueToday);
+  assert.equal(listCount(cancelP1, subs, 'today', null), k4.dueToday);
 
+  // R16 regression: hiding completed rows must not alter any KPI number or the unit sets.
+  const everyDone = tasks.map((t) => (t.status === 'cancelled' ? t : { ...t, status: 'done' as const, completedAt: TODAY }));
+  const allSubsDone = subs.map((s2) => (s2.status === 'cancelled' ? s2 : { ...s2, status: 'done' as const, completedAt: '2026-12-21T02:00:00.000Z' }));
+  const kDone = computeKpiMetrics(everyDone, TODAY, allSubsDone);
+  assert.equal(kDone.dueToday, 0);
+  assert.equal(kDone.completedDueToday, kDone.totalDueToday);
+  assert.equal(kDone.totalDueToday, k0.totalDueToday, 'Y stable when everything is done');
+  assert.equal(listCount(everyDone, allSubsDone, 'today', null), 0, 'R16: no completed rows in Hôm nay');
+  assert.equal(listCount(everyDone, allSubsDone, 'all', null), everyDone.filter((t) => t.status !== 'cancelled').length, 'R16: Tất cả still lists completed tasks');
   checks['R11_X_Y_STABILITY_AND_KPI1_TAB_PARITY'] = 'PASS';
+  checks['R16_COMPLETED_HIDDEN_FROM_TODAY_KPI_UNCHANGED'] = 'PASS';
 }
 
 // ---------------------------------------------------------------------------
