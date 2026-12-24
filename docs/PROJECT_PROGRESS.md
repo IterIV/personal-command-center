@@ -75,7 +75,7 @@
 | **TD-F07.1-01** | Xác minh migration `202612200006_f07_1_folder_task_hierarchy_and_lifecycle.sql`, rollback `0006_down`, `db:verify --expect-f07` và `server/scripts/test-f07-1-migration.ts` trên **PostgreSQL 17** (khớp phiên bản Supabase thật; hiện kiểm thử cục bộ chạy trên PostgreSQL 19.0) | Trước khi áp dụng lên Supabase thật (`F07.5` Cutover) | `OPEN — TRACKED` |
 | **TD-F07.4-01** | `fetchPeriodicReport` đọc toàn bộ nhật ký đến cutoff và tính bằng JS; cần đẩy bước chọn snapshot mới nhất xuống SQL nếu nhật ký lớn; chưa đo hiệu năng. Kèm: đóng gói Vercel Function cho phụ thuộc `src/` của `reports.ts` chưa kiểm | Trước `F07.5` / khi nhật ký tăng đáng kể | `OPEN — TRACKED` |
 | **TD-F08-01** | Phân loại sớm/đúng/trễ chỉ tính ở UI; báo cáo không lưu hạn | Khi cần báo cáo phân loại | `OPEN — TRACKED` |
-| **TD-F08-02** | Migration `0007` chưa áp Supabase thật; phải áp trước khi deploy mã F08 | Trước deploy F08 | `OPEN — TRACKED` |
+| **TD-F08-02** | Migration `0007` **đã áp Supabase thật** (2026-12-24, Owner phê duyệt): 11 task/8 việc con/85 journal không đổi, backfill `completed_on` 5/5 việc con đã xong; `db:verify` không chạy được vì `.env` còn mật khẩu `pcc_app_runtime` cũ | Đã xử lý | `CLOSED`
 
 ---
 
@@ -99,3 +99,4 @@
 
 - Trạng thái: **`READY FOR OWNER ACCEPTANCE`**, chưa commit/push/deploy; Supabase thật không bị chạm. Báo cáo: `docs/reports/F08_IMPLEMENTATION_REPORT.md`.
 - Bước tiếp theo (cổng Owner): duyệt addendum, thử iPad thật, quyết định áp `0007` rồi commit. Không còn tiến trình/DB/tệp tạm của agent.
+- **2026-12-24:** Owner phê duyệt và đã áp `0007` lên Supabase (transaction đơn, PG 17.12); xác minh bằng kết nối migration: cột/CHECK/trigger/grant đúng, runtime không có `DELETE`. Chưa có backup riêng trước khi áp (migration chỉ thêm cột, không xóa dữ liệu).
