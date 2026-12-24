@@ -989,6 +989,7 @@ export function DashboardPage({
           parentFolder={renderedParentFolder}
           allTasks={allTasks}
           allEvents={allEvents}
+          subtasksByTaskId={subtasksByTaskId}
           folderLabelMap={folderLabelMap}
           today={today}
           availableBusinessYears={availableBusinessYears}

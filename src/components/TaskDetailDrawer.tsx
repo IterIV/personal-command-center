@@ -21,6 +21,7 @@ import {
   formatFullDate,
   isValidIsoDateString,
 } from '../utils/dateUtils';
+import { CollapsibleInfo } from './CollapsibleInfo';
 import { TaskChecklist } from './TaskChecklist';
 import { useCompletionDialog } from './CompletionDateDialog';
 import { describeCompletionTiming } from '../utils/completionTiming';
@@ -431,7 +432,6 @@ export function TaskDetailDrawer({
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showStatusPicker, setShowStatusPicker] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
-  const [showMoreInfo, setShowMoreInfo] = useState(false);
   const canCancelTask = task.status !== 'done' && task.status !== 'cancelled';
   const completion = useCompletionDialog();
 
@@ -1038,44 +1038,27 @@ export function TaskDetailDrawer({
                 )}
               </div>
 
-              <div className="border-t border-slate-200/80">
-                <button
-                  type="button"
-                  onClick={() => setShowMoreInfo((prev) => !prev)}
-                  aria-expanded={showMoreInfo}
-                  aria-controls="task-more-info"
-                  className="w-full min-h-[44px] flex items-center justify-between gap-2 text-[13px] font-semibold text-slate-600 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-                >
-                  <span>Thông tin khác</span>
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform ${showMoreInfo ? 'rotate-180' : ''}`}
-                    aria-hidden="true"
-                  />
-                </button>
-                {showMoreInfo && (
-                  <div id="task-more-info" className="pb-2 space-y-2 text-[13px] leading-[1.5]">
+              <CollapsibleInfo id="task-more-info">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600">Ngày tạo</span>
+                  <span
+                    data-testid="detail-task-created-at"
+                    className="font-medium text-slate-700 tabular-nums"
+                  >
+                    {formatCreatedAtVietnam(task.createdAt)}
+                  </span>
+                </div>
+                {task.completedAt !== null &&
+                  task.completedAtTs !== null &&
+                  task.completedAtTs !== undefined && (
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-slate-600">Ngày tạo</span>
-                      <span
-                        data-testid="detail-task-created-at"
-                        className="font-medium text-slate-700 tabular-nums"
-                      >
-                        {formatCreatedAtVietnam(task.createdAt)}
+                      <span className="text-slate-600">Xác nhận lúc</span>
+                      <span className="font-medium text-slate-700 tabular-nums">
+                        {formatCreatedAtVietnam(task.completedAtTs)}
                       </span>
                     </div>
-                    {task.completedAt !== null &&
-                      task.completedAtTs !== null &&
-                      task.completedAtTs !== undefined && (
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-slate-600">Xác nhận lúc</span>
-                          <span className="font-medium text-slate-700 tabular-nums">
-                            {formatCreatedAtVietnam(task.completedAtTs)}
-                          </span>
-                        </div>
-                      )}
-                  </div>
-                )}
-              </div>
+                  )}
+              </CollapsibleInfo>
             </div>
 
             <div

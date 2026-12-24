@@ -14,7 +14,7 @@ import type {
   TaskStatus,
   TaskSubtask,
 } from '../types/dashboard';
-import { formatRelativeDueLabel } from '../utils/dateUtils';
+import { formatRelativeDueLabel, formatShortDayMonth } from '../utils/dateUtils';
 
 interface TaskRowProps {
   task: Task;
@@ -22,6 +22,8 @@ interface TaskRowProps {
   today: IsoDateString;
   subtasks?: TaskSubtask[];
   isToggling?: boolean;
+  /** `folder`: inside the folder drawer — no folder name, no strike-through, due and done dates labelled. */
+  variant?: 'folder';
   onToggleComplete: (taskId: string) => void;
   onSelectTask: (taskId: string, triggerElement: HTMLButtonElement) => void;
 }
@@ -66,6 +68,7 @@ export function TaskRow({
   today,
   subtasks = [],
   isToggling = false,
+  variant,
   onToggleComplete,
   onSelectTask,
 }: TaskRowProps) {
@@ -77,6 +80,15 @@ export function TaskRow({
   const mustOpenToComplete = !isDone && progress.hasOpenSubtasks;
 
   const dueDateColorClass = getDueDateColorClass(dueInfo.tone, task.priority, isDone);
+  const inFolder = variant === 'folder';
+  const doneOn = inFolder && isDone ? task.completedAt : null;
+  const dueText = !inFolder
+    ? dueInfo.text
+    : dueInfo.tone === 'default'
+      ? `Hạn ${dueInfo.text}`
+      : dueInfo.tone === 'today' || dueInfo.tone === 'tomorrow'
+        ? `Hạn ${dueInfo.text.toLowerCase()}`
+        : dueInfo.text;
 
   return (
     <li className="min-h-[56px] py-2 flex items-center gap-1.5 transition-colors hover:bg-slate-50/70 -mx-2 px-2 rounded-lg">
@@ -127,16 +139,20 @@ export function TaskRow({
         <div className="flex-1 min-w-0 py-0.5">
           <p
             className={`text-[14.5px] leading-[1.45] font-medium truncate ${
-              isDone ? 'line-through text-slate-500' : 'text-slate-900'
+              isDone && !inFolder ? 'line-through text-slate-500' : 'text-slate-900'
             }`}
           >
             {task.title}
           </p>
           <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[1.4] text-slate-600 min-w-0">
-            <span className="truncate">{folderLabel}</span>
-            <span className="text-slate-400 shrink-0" aria-hidden="true">
-              ·
-            </span>
+            {!inFolder && (
+              <>
+                <span className="truncate">{folderLabel}</span>
+                <span className="text-slate-400 shrink-0" aria-hidden="true">
+                  ·
+                </span>
+              </>
+            )}
             <span className={`whitespace-nowrap shrink-0 ${STATUS_TEXT_CLASS[task.status]}`}>
               {STATUS_LABEL[task.status]}
             </span>
@@ -160,18 +176,25 @@ export function TaskRow({
         </div>
 
         <div className="shrink-0 pl-2 text-right flex flex-col items-end justify-center gap-0.5">
+          {doneOn !== null && (
+            <span className="text-[13px] leading-[1.4] font-medium tabular-nums whitespace-nowrap text-emerald-700">
+              Xong {formatShortDayMonth(doneOn)}
+            </span>
+          )}
           <span
             className={`text-[13px] leading-[1.4] tabular-nums whitespace-nowrap ${dueDateColorClass}`}
           >
-            {dueInfo.text}
+            {dueText}
           </span>
-          <span
-            className={`text-[12px] leading-[1.4] whitespace-nowrap ${
-              isDone ? 'text-slate-500' : PRIORITY_TEXT_CLASS[task.priority]
-            }`}
-          >
-            {PRIORITY_LABEL[task.priority]}
-          </span>
+          {!(inFolder && isDone) && (
+            <span
+              className={`text-[12px] leading-[1.4] whitespace-nowrap ${
+                isDone ? 'text-slate-500' : PRIORITY_TEXT_CLASS[task.priority]
+              }`}
+            >
+              {PRIORITY_LABEL[task.priority]}
+            </span>
+          )}
         </div>
       </button>
     </li>

@@ -5,12 +5,12 @@ import type { AnimationEvent, FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Calendar,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderPlus,
+  Loader2,
   Lock,
   Pencil,
   Plus,
@@ -33,10 +33,12 @@ import type {
   IsoDateString,
   MutationResult,
   Task,
+  TaskSubtask,
   UpdateFolderInput,
 } from '../types/dashboard';
 import {
   formatCreatedAtVietnam,
+  formatFullDate,
   formatShortDayMonth,
   isValidIsoDateString,
 } from '../utils/dateUtils';
@@ -51,6 +53,7 @@ import {
   TaskDueDateField,
 } from './TaskFormFields';
 import type { DueDateMode } from './TaskFormFields';
+import { CollapsibleInfo } from './CollapsibleInfo';
 import { TaskRow } from './TaskRow';
 
 interface FolderDetailDrawerProps {
@@ -58,6 +61,7 @@ interface FolderDetailDrawerProps {
   parentFolder: Folder | null;
   allTasks: Task[];
   allEvents: CalendarEvent[];
+  subtasksByTaskId: Map<string, TaskSubtask[]>;
   folderLabelMap: Record<string, string>;
   today: IsoDateString;
   availableBusinessYears: number[];
@@ -96,6 +100,7 @@ export function FolderDetailDrawer({
   parentFolder,
   allTasks,
   allEvents,
+  subtasksByTaskId,
   folderLabelMap,
   today,
   availableBusinessYears,
@@ -127,6 +132,8 @@ export function FolderDetailDrawer({
     percentage,
     completedEventCount,
     activeEventCount,
+    completedSubtaskCount,
+    activeSubtaskCount,
     children,
   } = folderProgress;
   const isRootFolder = folder.parentId === null;
@@ -1007,15 +1014,13 @@ export function FolderDetailDrawer({
               {/* Overview section */}
               <div className="space-y-3">
                 <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="flex-1 min-w-0 text-[24px] font-semibold text-slate-900 leading-[1.3] break-words">
-                      {folder.name}
-                    </h3>
-                    <span className="shrink-0 whitespace-nowrap inline-flex items-center px-2.5 py-1 mt-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[12px] font-semibold leading-[1.4] text-slate-700">
+                  <h3 className="text-[24px] font-semibold text-slate-900 leading-[1.3] break-words">
+                    {folder.name}
+                  </h3>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-slate-200 bg-white text-[12px] font-semibold leading-[1.4] text-slate-700">
                       {isRootFolder ? 'Hồ sơ lớn' : 'Hồ sơ con'}
                     </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span
                       data-testid="folder-detail-type-badge"
                       className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[12px] font-semibold leading-[1.4] ${
@@ -1040,64 +1045,23 @@ export function FolderDetailDrawer({
                       </span>
                     )}
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
-                    {parentFolder !== null && (
-                      <>
-                        <span>
-                          Thuộc:{' '}
-                          <span className="font-medium text-slate-700">
-                            {parentFolder.name}
-                          </span>
-                        </span>
-                        <span className="text-slate-300" aria-hidden="true">
-                          ·
-                        </span>
-                      </>
-                    )}
-                    <span className="tabular-nums">
-                      {folder.dueDate !== null
-                        ? `Hạn ${formatShortDayMonth(folder.dueDate)}`
-                        : 'Không thời hạn'}
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                      <span data-testid="folder-detail-created-at">
-                        Tạo {formatCreatedAtVietnam(folder.createdAt)}
-                      </span>
-                    </span>
-                    {folder.completedAt !== null && (
-                      <>
-                        <span className="text-slate-300" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="text-emerald-700 font-medium tabular-nums">
-                          Kết thúc {formatCreatedAtVietnam(folder.completedAt)}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {folder.notes.length > 0 && (
-                    <p className="mt-2 text-[13px] text-slate-600 leading-relaxed">
-                      {folder.notes}
-                    </p>
-                  )}
+                  <p className="mt-1.5 text-[13px] text-slate-600 tabular-nums">
+                    {folder.dueDate !== null ? `Hạn ${formatFullDate(folder.dueDate)}` : 'Không thời hạn'}
+                  </p>
                 </div>
 
                 {/* Progress summary */}
                 <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/75 space-y-2.5">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-[12.5px] font-medium text-slate-600">
-                      Tiến độ hoàn thành
+                      Tiến độ công việc
                     </span>
                     <span
                       className={`text-[15px] font-bold tabular-nums ${
                         isComplete ? 'text-emerald-600' : 'text-slate-900'
                       }`}
                     >
-                      {percentage}%
+                      {totalCount === 0 ? 'Chưa có công việc' : `${percentage}%`}
                     </span>
                   </div>
 
@@ -1116,6 +1080,20 @@ export function FolderDetailDrawer({
                       style={{ width: `${percentage}%` }}
                     />
                   </div>
+
+                  {(children.length > 0 ||
+                    (!isClosedScope && folder.folderType === 'thematic' && totalCount > 0 && completedCount === totalCount)) && (
+                    <p className="text-[12px] text-slate-600">
+                      {[
+                        children.length > 0 ? `Gồm ${children.length} hồ sơ con` : null,
+                        !isClosedScope && folder.folderType === 'thematic' && totalCount > 0 && completedCount === totalCount
+                          ? 'Đã xong việc, hồ sơ chưa kết thúc'
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
 
                   <div className="grid grid-cols-3 gap-2 pt-1 text-[12px] tabular-nums">
                     <div>
@@ -1141,16 +1119,21 @@ export function FolderDetailDrawer({
                       </span>
                     </div>
                   </div>
+                  {activeSubtaskCount > 0 && (
+                    <p data-testid="folder-detail-subtasks" className="text-[12px] text-slate-600 tabular-nums">
+                      Việc con {completedSubtaskCount}/{activeSubtaskCount}
+                    </p>
+                  )}
                 </div>
 
                 {/* Quick actions (hidden when folder scope is closed) */}
                 {!isClosedScope && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className={`grid gap-2 ${isRootFolder ? 'grid-cols-3' : 'grid-cols-2'}`}>
                     <button
                       type="button"
                       disabled={isExiting || isSubmitting}
                       onClick={() => onOpenCreateTaskInFolder(folder.id)}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                     >
                       <Plus className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
                       <span>Công việc</span>
@@ -1160,7 +1143,7 @@ export function FolderDetailDrawer({
                       type="button"
                       disabled={isExiting || isSubmitting}
                       onClick={() => onOpenCreateEventInFolder(folder.id)}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                     >
                       <CalendarClock className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
                       <span>Sự kiện</span>
@@ -1171,7 +1154,7 @@ export function FolderDetailDrawer({
                         type="button"
                         disabled={isExiting || isSubmitting}
                         onClick={() => onOpenCreateChildFolder(folder.id)}
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-[13px] font-semibold whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                       >
                         <FolderPlus className="w-4 h-4 text-slate-600" aria-hidden="true" />
                         <span>Hồ sơ con</span>
@@ -1194,7 +1177,7 @@ export function FolderDetailDrawer({
                   </div>
 
                   {children.length === 0 ? (
-                    <p className="mt-2.5 text-[13px] text-slate-400">
+                    <p className="mt-2.5 text-[13px] text-slate-500">
                       Chưa có hồ sơ con nào trong hồ sơ này.
                     </p>
                   ) : (
@@ -1215,6 +1198,8 @@ export function FolderDetailDrawer({
                             key={childNode.folder.id}
                             className="p-3 rounded-xl border border-slate-200/80 bg-white"
                           >
+                            {/* The name button's ::after covers this whole block. */}
+                            <div className="relative rounded-lg hover:bg-slate-50/70">
                             <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
@@ -1225,12 +1210,12 @@ export function FolderDetailDrawer({
                                   })
                                 }
                                 aria-label={`Mở chi tiết hồ sơ con: ${childNode.folder.name}`}
-                                className="flex-1 min-w-0 min-h-[44px] -my-2 py-2 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                                className="flex-1 min-w-0 min-h-[44px] -my-2 py-2 text-left rounded-lg after:absolute after:inset-0 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                               >
                                 <span className="block text-[13.5px] font-semibold text-slate-900 truncate hover:text-[#2563EB] transition-colors">
                                   {childNode.folder.name}
                                 </span>
-                                <span className="block text-[11.5px] text-slate-400 tabular-nums mt-0.5">
+                                <span className="block text-[11.5px] text-slate-500 tabular-nums mt-0.5">
                                   {childNode.folder.dueDate !== null
                                     ? `Hạn ${formatShortDayMonth(childNode.folder.dueDate)}`
                                     : 'Không thời hạn'}
@@ -1248,7 +1233,7 @@ export function FolderDetailDrawer({
                                     ? `Thu gọn công việc của ${childNode.folder.name}`
                                     : `Mở rộng công việc của ${childNode.folder.name}`
                                 }
-                                className="inline-flex items-center gap-1 min-h-[44px] px-2 -mr-1.5 rounded-lg text-[12px] font-medium text-slate-600 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                                className="relative z-10 inline-flex items-center gap-1 min-h-[44px] px-2 -mr-1.5 rounded-lg text-[12px] font-medium text-slate-600 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
                               >
                                 <span>{isExpanded ? 'Thu gọn' : 'Công việc'}</span>
                                 {isExpanded ? (
@@ -1280,11 +1265,12 @@ export function FolderDetailDrawer({
                                 {childNode.percentage}%
                               </span>
                             </div>
+                            </div>
 
                             {isExpanded && (
                               <div className="mt-2.5 pt-2 border-t border-slate-100">
                                 {childTasks.length === 0 ? (
-                                  <p className="py-1.5 text-[12.5px] text-slate-400">
+                                  <p className="py-1.5 text-[12.5px] text-slate-500">
                                     Hồ sơ con chưa có công việc nào.
                                   </p>
                                 ) : (
@@ -1294,6 +1280,8 @@ export function FolderDetailDrawer({
                                         key={childTask.id}
                                         task={childTask}
                                         folderLabel={childNode.folder.name}
+                                        variant="folder"
+                                        subtasks={subtasksByTaskId.get(childTask.id) ?? []}
                                         today={today}
                                         isToggling={
                                           togglingTaskIds?.has(childTask.id) ??
@@ -1340,6 +1328,8 @@ export function FolderDetailDrawer({
                         key={directTask.id}
                         task={directTask}
                         folderLabel={folderLabelMap[folder.id] ?? folder.name}
+                        variant="folder"
+                        subtasks={subtasksByTaskId.get(directTask.id) ?? []}
                         today={today}
                         isToggling={togglingTaskIds?.has(directTask.id) ?? false}
                         onToggleComplete={onToggleTaskComplete}
@@ -1360,15 +1350,11 @@ export function FolderDetailDrawer({
                     Sự kiện thuộc hồ sơ
                   </h4>
                   <span className="text-[13px] font-medium text-slate-600 tabular-nums">
-                    {folderEvents.length} mục
+                    {folderEvents.length === 0 ? 'Chưa có' : `${folderEvents.length} mục`}
                   </span>
                 </div>
 
-                {folderEvents.length === 0 ? (
-                  <p className="mt-2.5 text-[14px] text-slate-500">
-                    Chưa có sự kiện nào gắn với hồ sơ này.
-                  </p>
-                ) : (
+                {folderEvents.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-100">
                     {folderEvents.map((eventItem) => {
                       const isEventDone = eventItem.status === 'completed';
@@ -1399,7 +1385,7 @@ export function FolderDetailDrawer({
                               <div className="flex items-baseline justify-between gap-2">
                                 <p
                                   className={`text-[14px] font-medium truncate ${
-                                    isEventDone || isEventCancelled
+                                    isEventCancelled
                                       ? 'line-through text-slate-500'
                                       : 'text-slate-900'
                                   }`}
@@ -1439,6 +1425,32 @@ export function FolderDetailDrawer({
                   </ul>
                 )}
               </section>
+
+              <CollapsibleInfo
+                id="folder-more-info"
+                title={folder.notes.length > 0 ? 'Thông tin khác · có ghi chú' : 'Thông tin khác'}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600">Ngày tạo</span>
+                  <span data-testid="folder-detail-created-at" className="font-medium text-slate-700 tabular-nums">
+                    {formatCreatedAtVietnam(folder.createdAt)}
+                  </span>
+                </div>
+                {folder.completedAt !== null && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-600">Kết thúc</span>
+                    <span className="font-medium text-emerald-700 tabular-nums">
+                      {formatCreatedAtVietnam(folder.completedAt)}
+                    </span>
+                  </div>
+                )}
+                {folder.notes.length > 0 && (
+                  <div>
+                    <p className="text-slate-600">Ghi chú</p>
+                    <p className="mt-1 text-slate-700 whitespace-pre-wrap break-words">{folder.notes}</p>
+                  </div>
+                )}
+              </CollapsibleInfo>
             </div>
           )}
         </div>
@@ -1481,7 +1493,11 @@ export function FolderDetailDrawer({
               onClick={() => void handleReopenFolderClick()}
               className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-[#2563EB] bg-white hover:bg-blue-50 active:bg-blue-100/80 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-[#2563EB] whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
             >
-              <RotateCcw className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              {isSubmitting ? (
+                <Loader2 className="w-[18px] h-[18px] shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <RotateCcw className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              )}
               <span>
                 {isSubmitting
                   ? 'Đang xử lý...'
@@ -1509,7 +1525,11 @@ export function FolderDetailDrawer({
               }}
               className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-3.5 rounded-xl border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-white whitespace-nowrap pcc-status-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700"
             >
-              <CheckCircle2 className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              {isSubmitting ? (
+                <Loader2 className="w-[18px] h-[18px] shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              )}
               <span>{isSubmitting ? 'Đang xử lý...' : 'Kết thúc hồ sơ'}</span>
             </button>
             <button
