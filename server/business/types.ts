@@ -66,9 +66,11 @@ export interface TaskSubtaskDto {
   id: string;
   taskId: string;
   title: string;
-  dueDate: string;
+  dueDate: string | null;
   status: SubtaskStatus;
   completedAt: string | null;
+  /** F08 R17: actual completion date (YYYY-MM-DD, Asia/Ho_Chi_Minh); completedAt = server confirmation. */
+  completedOn: string | null;
   cancelledAt: string | null;
   position: number;
   notes: string;
@@ -125,6 +127,8 @@ export interface UpdateTaskPayload {
   folderId: string | null;
   businessYear?: number;
   notes: string;
+  /** F08 R17.2: optional actual completion date when status becomes 'done'. */
+  completedOn?: string;
 }
 
 export interface CreateEventPayload {
@@ -155,7 +159,7 @@ export interface UpdateEventPayload {
 
 export interface CreateSubtaskPayload {
   title: string;
-  dueDate: string;
+  dueDate: string | null;
   notes: string;
   position: number;
   clientRequestId: string;
@@ -163,10 +167,18 @@ export interface CreateSubtaskPayload {
 
 export interface UpdateSubtaskPayload {
   title?: string;
-  dueDate?: string;
+  dueDate?: string | null;
   status?: SubtaskStatus;
+  /** F08 R17: optional actual completion date when status becomes 'done'. */
+  completedOn?: string;
   position?: number;
   notes?: string;
+}
+
+export interface ToggleTaskPayload {
+  /** Explicit target (idempotent retry). Omitted = legacy invert behaviour. */
+  completed?: boolean;
+  completedOn?: string;
 }
 
 export interface SessionWriteContext {

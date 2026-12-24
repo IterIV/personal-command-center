@@ -8,6 +8,7 @@ import pg from 'pg';
 import { createApiApp } from '../app.ts';
 import { PROD_SESSION_COOKIE_NAME } from '../auth/cookies.ts';
 import { hashPin } from '../auth/pin.ts';
+import { businessYearOf } from '../../src/utils/businessCalendar.ts';
 import { getServerConfig, type ServerConfig } from '../config.ts';
 import { createDbPool } from '../db/client.ts';
 import { addDays } from '../../src/utils/dateUtils.ts';
@@ -36,6 +37,7 @@ const PRE_MIGRATIONS = [
   'supabase/migrations/202612190004_f06_2_auth_runtime_grants.sql',
   'supabase/migrations/202612190005_f06_4_event_status_and_folder.sql',
 ];
+const MIGRATION_0007 = 'supabase/migrations/202612220007_f08_completion_date_and_optional_subtask_due.sql';
 const MIGRATION_0006 = 'supabase/migrations/202612200006_f07_1_folder_task_hierarchy_and_lifecycle.sql';
 
 function parseLocalAdminUrl(rawUrl: string | undefined): URL {
@@ -169,6 +171,7 @@ async function main(): Promise<void> {
         [legacy.doneEvent, legacy.schedEvent, D(-42), legacy.folder, D(-41)],
       );
       await client.query(await fs.readFile(path.join(REPO_ROOT, MIGRATION_0006), 'utf8'));
+      await client.query(await fs.readFile(path.join(REPO_ROOT, MIGRATION_0007), 'utf8'));
     });
 
     // History "began" 40 days ago: shift marker + baseline rows (disposable DB only).
@@ -516,10 +519,22 @@ async function main(): Promise<void> {
 
     const y2025 = await mkTask('Tổng kết năm 2025', null, { businessYear: 2025, dueDate: null });
     assert.equal((await patchTask(y2025, { status: 'done' })).status, 200);
+    // F08 R17.7: a task assigned to business year 2025 but completed NOW is a result of the
+    // business year of its actual completion date; the assigned year is preserved on the item.
+    const bizNow = businessYearOf(T);
+    assert.notEqual(bizNow, 2025);
     const biz2025 = await report('periodType=year&businessYear=2025');
     assert.equal(biz2025.period.yearMode, 'business');
-    assert.deepEqual(biz2025.periodResults.details.completedTasks.map((t: any) => t.title), ['Tổng kết năm 2025']);
-    assert.ok(biz2025.periodResults.details.completedTasks[0].completedAt.startsWith(T.slice(0, 4)), 'completed outside the 2025 calendar window');
+    assert.equal(
+      biz2025.periodResults.details.completedTasks.some((t: any) => t.title === 'Tổng kết năm 2025'),
+      false,
+      'result year follows the actual completion date, not the assigned year',
+    );
+    const bizCur = await report(`periodType=year&businessYear=${bizNow}`);
+    const crossItem = bizCur.periodResults.details.completedTasks.find((t: any) => t.title === 'Tổng kết năm 2025');
+    assert.ok(crossItem, 'counted in the business year of the completion date');
+    assert.equal(crossItem.businessYear, 2025);
+    assert.equal(crossItem.resultYear, bizNow);
     const cal2025 = await report('periodType=year&yearMode=calendar&businessYear=2025');
     assert.equal(cal2025.period.filterKind, 'date_range');
     assert.equal(cal2025.period.fromDate, '2025-01-01');

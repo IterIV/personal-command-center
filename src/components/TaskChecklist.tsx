@@ -2,7 +2,9 @@ import { PendingSpinner } from './PendingSpinner';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Ban, Check, ChevronDown, Lock, Plus, RotateCcw } from 'lucide-react';
-import { computeTaskProgress } from '../selectors/dashboardSelectors';
+import { computeTaskProgress, getSubtaskCompletionDate } from '../selectors/dashboardSelectors';
+import { describeCompletionTiming } from '../utils/completionTiming';
+import { useCompletionDialog } from './CompletionDateDialog';
 import { generateClientRequestId } from '../services/dashboardApi';
 import type {
   IsoDateString,
@@ -27,12 +29,13 @@ interface TaskChecklistProps {
   inFlightIds: ReadonlySet<string>;
   onCreateSubtask: (
     taskId: string,
-    input: { title: string; dueDate: IsoDateString; notes: string },
+    input: { title: string; dueDate: IsoDateString | null; notes: string },
     clientRequestId: string,
   ) => Promise<MutationResult>;
   onUpdateSubtaskStatus: (
     subtaskId: string,
     status: SubtaskStatus,
+    completedOn?: string,
   ) => Promise<MutationResult>;
   onReopenTask?: () => void;
 }
@@ -64,8 +67,10 @@ export function TaskChecklist({
   const clientRequestIdRef = useRef<string>(generateClientRequestId());
   const isCreatingRef = useRef(false);
 
+  const completion = useCompletionDialog();
   const trimmedTitle = title.trim();
-  const isDueDateValid = isValidIsoDateString(dueDate);
+  // F08 R17.5: the deadline is optional; only a non-empty value must be a valid date.
+  const isDueDateValid = dueDate.length === 0 || isValidIsoDateString(dueDate);
   const parentDueDate = task.dueDate;
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
@@ -78,7 +83,7 @@ export function TaskChecklist({
       return;
     }
     if (!isDueDateValid) {
-      setFormError('Vui lòng chọn hạn cho công việc con.');
+      setFormError('Hạn công việc con không hợp lệ.');
       return;
     }
 
@@ -87,7 +92,7 @@ export function TaskChecklist({
     setIsCreating(true);
     const result = await onCreateSubtask(
       task.id,
-      { title: trimmedTitle, dueDate, notes: '' },
+      { title: trimmedTitle, dueDate: dueDate.length === 0 ? null : dueDate, notes: '' },
       clientRequestIdRef.current,
     );
     isCreatingRef.current = false;
@@ -106,9 +111,10 @@ export function TaskChecklist({
   const runStatusChange = async (
     subtaskId: string,
     nextStatus: SubtaskStatus,
+    completedOn?: string,
   ): Promise<boolean> => {
     setRowError(null);
-    const result = await onUpdateSubtaskStatus(subtaskId, nextStatus);
+    const result = await onUpdateSubtaskStatus(subtaskId, nextStatus, completedOn);
     if (!result.ok) {
       setRowError(result.error);
     }
@@ -116,7 +122,20 @@ export function TaskChecklist({
   };
 
   const handleToggle = async (subtask: TaskSubtask) => {
-    await runStatusChange(subtask.id, subtask.status === 'done' ? 'open' : 'done');
+    if (subtask.status === 'done') {
+      await runStatusChange(subtask.id, 'open');
+      return;
+    }
+    // F08 R17.2: completing asks for the actual completion date first (Hôm nay / chọn ngày).
+    const choice = await completion.ask({
+      title: subtask.title,
+      dueDate: subtask.dueDate,
+      today,
+    });
+    if (choice === null) {
+      return;
+    }
+    await runStatusChange(subtask.id, 'done', choice.completedOn);
   };
 
   const handleConfirmCancel = async (subtask: TaskSubtask) => {
@@ -128,7 +147,10 @@ export function TaskChecklist({
     const isDone = subtask.status === 'done';
     const info = formatRelativeDueLabel(subtask.dueDate, today, isDone);
     const isAboveParent =
-      parentDueDate !== null && subtask.dueDate > parentDueDate && !isDone;
+      parentDueDate !== null &&
+      subtask.dueDate !== null &&
+      subtask.dueDate > parentDueDate &&
+      !isDone;
     const toneClass = isDone
       ? 'text-slate-500'
       : info.tone === 'overdue'
@@ -254,7 +276,15 @@ export function TaskChecklist({
                     {subtask.title}
                   </p>
                   <p className="text-[12px] leading-[1.4] text-slate-500">
-                    Hạn {formatShortDayMonth(subtask.dueDate)}
+                    {subtask.dueDate !== null
+                      ? `Hạn ${formatShortDayMonth(subtask.dueDate)}`
+                      : 'Không đặt hạn'}
+                    {isDone && getSubtaskCompletionDate(subtask) !== null
+                      ? ` · Xong ${formatShortDayMonth(getSubtaskCompletionDate(subtask) as string)} (${describeCompletionTiming(
+                          subtask.dueDate,
+                          getSubtaskCompletionDate(subtask) as string,
+                        )})`
+                      : ''}
                   </p>
                 </div>
                 {renderDue(subtask)}
@@ -373,18 +403,27 @@ export function TaskChecklist({
           </label>
           <label className="block">
             <span className="text-[13px] font-medium text-slate-700">
-              Hạn <span className="text-red-600">*</span>
+              Hạn <span className="text-slate-500 font-normal">(không bắt buộc)</span>
             </span>
             <input
               type="date"
               value={dueDate}
               onChange={(event) => setDueDate(event.target.value)}
               disabled={isCreating}
-              required
               aria-invalid={!isDueDateValid}
               className="pcc-native-dt-input mt-1 w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-[16px] tabular-nums text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
             />
           </label>
+          {dueDate.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDueDate('')}
+              disabled={isCreating}
+              className="min-h-[44px] px-3 -mt-1 rounded-lg text-[13px] font-medium text-slate-600 hover:bg-slate-50 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Bỏ hạn
+            </button>
+          )}
           <button
             type="submit"
             disabled={isCreating}
@@ -395,6 +434,7 @@ export function TaskChecklist({
           </button>
         </form>
       )}
+      {completion.dialog}
     </section>
   );
 }

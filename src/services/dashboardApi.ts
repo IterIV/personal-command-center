@@ -180,11 +180,15 @@ function isValidSubtaskDto(value: unknown): value is TaskSubtask {
     typeof value.id === 'string' &&
     typeof value.taskId === 'string' &&
     typeof value.title === 'string' &&
-    typeof value.dueDate === 'string' &&
-    ISO_DATE_REGEX.test(value.dueDate) &&
+    (value.dueDate === null ||
+      (typeof value.dueDate === 'string' && ISO_DATE_REGEX.test(value.dueDate))) &&
     typeof value.status === 'string' &&
     VALID_SUBTASK_STATUSES.has(value.status as SubtaskStatus) &&
     isNullableString(value.completedAt) &&
+    (value.completedOn === undefined ||
+      value.completedOn === null ||
+      (typeof value.completedOn === 'string' &&
+        ISO_DATE_REGEX.test(value.completedOn))) &&
     isNullableString(value.cancelledAt) &&
     typeof value.position === 'number' &&
     typeof value.notes === 'string' &&
@@ -557,18 +561,42 @@ export async function updateTaskApi(
         folderId: input.folderId,
         businessYear: input.businessYear,
         notes: input.notes,
+        ...(input.completedOn !== undefined
+          ? { completedOn: input.completedOn }
+          : {}),
       },
     },
     isValidTaskDto,
   );
 }
 
+/** F08 R17.3: `completed` makes the target explicit (idempotent retry); omitted = legacy invert. */
+export interface ToggleTaskOptions {
+  completed?: boolean;
+  completedOn?: string;
+}
+
 export async function toggleTaskCompletionApi(
   taskId: string,
+  options: ToggleTaskOptions = {},
 ): Promise<DashboardApiResult<Task>> {
+  const hasBody =
+    options.completed !== undefined || options.completedOn !== undefined;
   return requestBusinessApi(
     `/api/tasks/${encodeURIComponent(taskId)}/toggle`,
-    { method: 'POST' },
+    hasBody
+      ? {
+          method: 'POST',
+          body: {
+            ...(options.completed !== undefined
+              ? { completed: options.completed }
+              : {}),
+            ...(options.completedOn !== undefined
+              ? { completedOn: options.completedOn }
+              : {}),
+          },
+        }
+      : { method: 'POST' },
     isValidTaskDto,
   );
 }
@@ -617,6 +645,9 @@ export async function updateSubtaskApi(
   }
   if (input.status !== undefined) {
     body.status = input.status;
+  }
+  if (input.completedOn !== undefined) {
+    body.completedOn = input.completedOn;
   }
   if (input.position !== undefined) {
     body.position = input.position;

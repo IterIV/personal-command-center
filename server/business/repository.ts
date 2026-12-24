@@ -6,6 +6,7 @@ import {
   appendSubtaskLifecycleSnapshot,
   appendTaskLifecycleSnapshot,
   getLatestEventCompletedAt,
+  isoDateInVietnamFromTimestamp,
   propagateFolderSnapshotUpdates,
   propagateTaskSubtaskSnapshots,
   resolveFolderSnapshotContext,
@@ -33,6 +34,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskSubtaskDto,
+  ToggleTaskPayload,
   UpdateEventPayload,
   UpdateFolderPayload,
   UpdateSubtaskPayload,
@@ -117,9 +119,10 @@ interface SubtaskRow {
   id: string;
   task_id: string;
   title: string;
-  due_date: string;
+  due_date: string | null;
   status: SubtaskStatus;
   completed_at: string | null;
+  completed_on: string | null;
   cancelled_at: string | null;
   position: number;
   notes: string;
@@ -132,7 +135,7 @@ const FOLDER_COLUMNS =
 const TASK_COLUMNS =
   'id, title, folder_id, status, previous_status, priority, business_year, due_date, completed_at, completed_at_ts, cancelled_at, notes, created_at, updated_at';
 const SUBTASK_COLUMNS =
-  'id, task_id, title, due_date, status, completed_at, cancelled_at, position, notes, created_at, updated_at';
+  'id, task_id, title, due_date, status, completed_at, completed_on, cancelled_at, position, notes, created_at, updated_at';
 const EVENT_COLUMNS =
   'id, title, event_date, is_all_day, start_time, end_time, location, notes, status, folder_id, business_year, cancelled_at, created_at, updated_at';
 
@@ -179,6 +182,7 @@ function mapSubtaskRow(row: SubtaskRow): TaskSubtaskDto {
     dueDate: row.due_date,
     status: row.status,
     completedAt: row.completed_at,
+    completedOn: row.completed_on,
     cancelledAt: row.cancelled_at,
     position: Number(row.position),
     notes: row.notes,
@@ -1288,7 +1292,7 @@ export async function updateTaskInDb(
     if (payload.status === 'done') {
       if (existing.status !== 'done') {
         nextPreviousStatus = existing.status;
-        nextCompletedAt = clock.vnToday;
+        nextCompletedAt = resolveCompletionDate(payload.completedOn, clock);
         nextCompletedAtTs = clock.occurredAt;
         nextCancelledAt = null;
       }
@@ -1394,10 +1398,58 @@ export async function updateTaskInDb(
   });
 }
 
+/**
+ * F08 R17.4: auto-completed parent takes the LATEST actual completion date of its
+ * eligible (active, done) subtasks; falls back to the confirmation VN date for legacy rows.
+ */
+function latestSubtaskCompletionDate(
+  activeSubs: Array<{
+    status: SubtaskStatus;
+    completed_on: string | null;
+    completed_at: string | null;
+  }>,
+  fallbackVnToday: string,
+): string {
+  let latest: string | null = null;
+  for (const sub of activeSubs) {
+    if (sub.status !== 'done') {
+      continue;
+    }
+    const on =
+      sub.completed_on ?? isoDateInVietnamFromTimestamp(sub.completed_at);
+    if (on !== null && (latest === null || on > latest)) {
+      latest = on;
+    }
+  }
+  return latest ?? fallbackVnToday;
+}
+
+/**
+ * F08 R17.2: resolves the actual completion date. Absent -> server VN date.
+ * A date after the server's VN date is rejected (never trust the client clock).
+ */
+function resolveCompletionDate(
+  requested: string | undefined,
+  clock: WriteClock,
+): string {
+  if (requested === undefined) {
+    return clock.vnToday;
+  }
+  if (requested > clock.vnToday) {
+    throw new BusinessError(
+      400,
+      'COMPLETION_DATE_FUTURE',
+      'Ngày hoàn thành thực tế không được ở tương lai.',
+    );
+  }
+  return requested;
+}
+
 export async function toggleTaskCompletionInDb(
   pool: Pool,
   sessionCtx: SessionWriteContext,
   taskId: string,
+  options: ToggleTaskPayload = {},
 ): Promise<TaskDto> {
   return withWriteTransaction(pool, sessionCtx, async (client, clock) => {
     const peekRes = await client.query<{ folder_id: string | null }>(
@@ -1450,6 +1502,13 @@ export async function toggleTaskCompletionInDb(
       );
     }
 
+    // F08 R17.3: explicit target equal to the current state is an idempotent no-op.
+    if (options.completed !== undefined) {
+      if (options.completed === (existing.status === 'done')) {
+        return mapTaskRow(existing);
+      }
+    }
+
     const isCompleting = existing.status !== 'done';
     if (isCompleting) {
       const openSubRes = await client.query<{ id: string }>(
@@ -1474,7 +1533,9 @@ export async function toggleTaskCompletionInDb(
     const nextPreviousStatus: PreviousTaskStatus = isCompleting
       ? (existing.status as PreviousTaskStatus)
       : existing.previous_status;
-    const nextCompletedAt: string | null = isCompleting ? clock.vnToday : null;
+    const nextCompletedAt: string | null = isCompleting
+      ? resolveCompletionDate(options.completedOn, clock)
+      : null;
     const nextCompletedAtTs: string | null = isCompleting
       ? clock.occurredAt
       : null;
@@ -1578,8 +1639,13 @@ export async function restoreTaskInDb(
       );
     }
 
-    const subRes = await client.query<{ id: string; status: SubtaskStatus }>(
-      `SELECT id, status
+    const subRes = await client.query<{
+      id: string;
+      status: SubtaskStatus;
+      completed_on: string | null;
+      completed_at: string | null;
+    }>(
+      `SELECT id, status, completed_on, completed_at
          FROM public.task_subtasks
         WHERE task_id = $1
         ORDER BY id ASC
@@ -1627,7 +1693,12 @@ export async function restoreTaskInDb(
                 cancelled_at = NULL
           WHERE id = $1
           RETURNING ${TASK_COLUMNS}`,
-        [taskId, existing.previous_status, clock.vnToday, clock.occurredAt],
+        [
+          taskId,
+          existing.previous_status,
+          latestSubtaskCompletionDate(activeSubs, clock.vnToday),
+          clock.occurredAt,
+        ],
       );
       const finalRow = step2Res.rows[0];
       await appendTaskLifecycleSnapshot(
@@ -1924,7 +1995,8 @@ export async function updateSubtaskInDb(
     }
 
     const nextTitle = payload.title ?? existing.title;
-    const nextDueDate = payload.dueDate ?? existing.due_date;
+    const nextDueDate =
+      payload.dueDate === undefined ? existing.due_date : payload.dueDate;
     const nextStatus: SubtaskStatus = payload.status ?? existing.status;
     const nextPosition = payload.position ?? Number(existing.position);
     const nextNotes = payload.notes ?? existing.notes;
@@ -1992,16 +2064,24 @@ export async function updateSubtaskInDb(
     }
 
     let nextCompletedAt: string | null = existing.completed_at;
+    let nextCompletedOn: string | null = existing.completed_on;
     let nextCancelledAt: string | null = existing.cancelled_at;
     if (nextStatus === 'done') {
-      nextCompletedAt =
-        existing.status === 'done' ? existing.completed_at : clock.occurredAt;
+      if (existing.status === 'done') {
+        nextCompletedAt = existing.completed_at;
+        nextCompletedOn = existing.completed_on;
+      } else {
+        nextCompletedAt = clock.occurredAt;
+        nextCompletedOn = resolveCompletionDate(payload.completedOn, clock);
+      }
       nextCancelledAt = null;
     } else if (nextStatus === 'open') {
       nextCompletedAt = null;
+      nextCompletedOn = null;
       nextCancelledAt = null;
     } else if (nextStatus === 'cancelled') {
       nextCompletedAt = null;
+      nextCompletedOn = null;
       nextCancelledAt =
         existing.status === 'cancelled'
           ? existing.cancelled_at
@@ -2014,6 +2094,7 @@ export async function updateSubtaskInDb(
               due_date = $3,
               status = $4,
               completed_at = $5,
+              completed_on = $9,
               cancelled_at = $6,
               position = $7,
               notes = $8
@@ -2028,6 +2109,7 @@ export async function updateSubtaskInDb(
         nextCancelledAt,
         nextPosition,
         nextNotes,
+        nextCompletedOn,
       ],
     );
     const updatedSub = updatedSubRes.rows[0];
@@ -2080,7 +2162,7 @@ export async function updateSubtaskInDb(
           [
             parentTask.id,
             parentTask.status as PreviousTaskStatus,
-            clock.vnToday,
+            latestSubtaskCompletionDate(activeSubs, clock.vnToday),
             clock.occurredAt,
           ],
         );

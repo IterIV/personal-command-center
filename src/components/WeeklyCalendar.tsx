@@ -13,6 +13,7 @@ interface WeeklyCalendarProps {
   selectedDate: IsoDateString;
   days: CalendarDaySummary[];
   agendaItems: AgendaItem[];
+  overdueBacklogItems: AgendaItem[];
   agendaScope: AgendaScope;
   totalWeekAgendaCount: number;
   onPreviousWeek: () => void;
@@ -29,6 +30,7 @@ export function WeeklyCalendar({
   selectedDate,
   days,
   agendaItems,
+  overdueBacklogItems,
   agendaScope,
   totalWeekAgendaCount,
   onPreviousWeek,
@@ -100,7 +102,7 @@ export function WeeklyCalendar({
               onClick={() => onSelectDate(day.date)}
               aria-pressed={day.isSelected}
               aria-current={day.isToday ? 'date' : undefined}
-              aria-label={`${day.dayShortLabel} ngày ${day.dayNumber}, ${day.eventCount} sự kiện, ${day.taskCount} công việc${
+              aria-label={`${day.dayShortLabel} ngày ${day.dayNumber}, ${day.eventCount} sự kiện, ${day.pendingTaskCount} công việc đến hạn, ${day.completedTaskCount} đã hoàn thành, ${day.overdueTaskCount} quá hạn${
                 day.isToday ? ', hôm nay' : ''
               }`}
               className={`${baseClasses} ${stateClasses}`}
@@ -137,11 +139,27 @@ export function WeeklyCalendar({
                         aria-hidden="true"
                       />
                     )}
-                    {day.taskCount > 0 && (
+                    {day.pendingTaskCount > 0 && (
                       <span
-                        data-indicator="task"
-                        title={`${day.taskCount} công việc đến hạn`}
+                        data-indicator="pending"
+                        title={`${day.pendingTaskCount} công việc chưa xong, chưa quá hạn`}
                         className="w-1.5 h-1.5 rounded-[1.5px] rotate-45 bg-orange-500"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {day.completedTaskCount > 0 && (
+                      <span
+                        data-indicator="done"
+                        title={`${day.completedTaskCount} công việc đã hoàn thành`}
+                        className="w-1.5 h-1.5 rounded-[1.5px] rotate-45 bg-emerald-600"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {day.overdueTaskCount > 0 && (
+                      <span
+                        data-indicator="overdue"
+                        title={`${day.overdueTaskCount} công việc quá hạn (ngày hạn gốc)`}
+                        className="w-1.5 h-1.5 rounded-[1.5px] rotate-45 bg-red-600"
                         aria-hidden="true"
                       />
                     )}
@@ -174,12 +192,27 @@ export function WeeklyCalendar({
             className="w-2 h-2 rounded-[1.5px] rotate-45 bg-orange-500"
             aria-hidden="true"
           />
-          <span>Công việc đến hạn</span>
+          <span>Đến hạn</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="w-2 h-2 rounded-[1.5px] rotate-45 bg-emerald-600"
+            aria-hidden="true"
+          />
+          <span>Đã xong</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="w-2 h-2 rounded-[1.5px] rotate-45 bg-red-600"
+            aria-hidden="true"
+          />
+          <span>Quá hạn</span>
         </span>
       </div>
 
       <WeeklyAgenda
         items={agendaItems}
+        overdueBacklogItems={overdueBacklogItems}
         selectedDate={selectedDate}
         agendaScope={agendaScope}
         totalWeekCount={totalWeekAgendaCount}

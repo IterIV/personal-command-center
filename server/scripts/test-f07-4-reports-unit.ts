@@ -226,14 +226,21 @@ function expectBadRequest(fn: () => unknown, label: string): void {
     completed_at_ts: '2027-01-09T03:00:00.000Z', effective_date: '2027-01-09', occurred_at: '2027-01-09T03:00:00.000Z', title_snapshot: 'Việc 2027',
   });
   const journal = [open2026, t, other];
-  const biz = computePeriodicReport(input({ periodType: 'year', yearMode: 'business', businessYear: 2026 }, journal));
-  assert.deepEqual(biz.periodResults.details.completedTasks.map((x) => x.id), ['t-cross-year']);
+  // F08 R17.7: completed results are placed by ACTUAL completion date (08/01/2027 → business
+  // year 2027); the assigned business_year (2026) is preserved on the item, never reclassified.
+  const biz = computePeriodicReport(input({ periodType: 'year', yearMode: 'business', businessYear: 2027 }, journal));
+  assert.deepEqual(biz.periodResults.details.completedTasks.map((x) => x.id).sort(), ['t-2027', 't-cross-year']);
+  const crossItem = biz.periodResults.details.completedTasks.find((x) => x.id === 't-cross-year');
+  assert.equal(crossItem?.businessYear, 2026);
+  assert.equal(crossItem?.resultYear, 2027);
   assert.equal(biz.period.filterKind, 'business_year');
+  const biz2026 = computePeriodicReport(input({ periodType: 'year', yearMode: 'business', businessYear: 2026 }, journal));
+  assert.equal(biz2026.periodResults.summary.completedTasksCount, 0);
   const cal2027 = computePeriodicReport(input({ periodType: 'year', yearMode: 'calendar', businessYear: 2027 }, journal));
   assert.deepEqual(cal2027.periodResults.details.completedTasks.map((x) => x.id).sort(), ['t-2027', 't-cross-year']);
   const cal2026 = computePeriodicReport(input({ periodType: 'year', yearMode: 'calendar', businessYear: 2026 }, journal));
   assert.equal(cal2026.periodResults.summary.completedTasksCount, 0);
-  checks['REP-04_R13_BUSINESS_YEAR_2026_COMPLETED_2027'] = 'PASS';
+  checks['REP-04_R13_F08_RESULT_YEAR_BY_ACTUAL_COMPLETION_DATE'] = 'PASS';
 }
 
 // ---------------------------------------------------------------------------

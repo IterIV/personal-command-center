@@ -35,6 +35,7 @@ import {
   validateCreateTaskPayload,
   validateUpdateEventPayload,
   validateUpdateFolderPayload,
+  validateToggleTaskPayload,
   validateUpdateSubtaskPayload,
   validateUpdateTaskPayload,
 } from './validation.ts';
@@ -416,13 +417,14 @@ export function createBusinessRouter(
         return;
       }
 
-      if (
-        rejectNonEmptyBody(
-          req,
-          res,
-          'Yêu cầu toggle không chấp nhận dữ liệu thân bổ sung.',
-        )
-      ) {
+      // F08 R17.3: optional { completed, completedOn }; empty body = legacy invert.
+      const toggleParsed = validateToggleTaskPayload(req.body);
+      if (!toggleParsed.ok) {
+        res.status(400).json({
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          error: toggleParsed.error,
+        });
         return;
       }
 
@@ -432,6 +434,7 @@ export function createBusinessRouter(
           getPool(),
           sessionCtx,
           taskId,
+          toggleParsed.value,
         );
         res.status(200).json({ ok: true, data: updated });
       } catch (err) {

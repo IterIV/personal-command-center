@@ -315,6 +315,24 @@
   touch-action: pan-y pinch-zoom;
 }
 
+/* F08-03: overlays follow the VISUAL viewport (iPad on-screen keyboard, dynamic toolbar).
+   --pcc-vvh / --pcc-vv-top are set by useBodyScrollLock; fallbacks equal the old inset-0 / 100dvh. */
+.pcc-vv-backdrop {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--pcc-vv-top, 0px);
+  height: var(--pcc-vvh, 100dvh);
+}
+
+.pcc-vv-panel {
+  position: fixed;
+  right: 0;
+  top: var(--pcc-vv-top, 0px);
+  height: var(--pcc-vvh, 100dvh);
+  max-height: var(--pcc-vvh, 100dvh);
+}
+
 .pcc-scroll-y {
   min-width: 0;
   overflow-x: hidden;

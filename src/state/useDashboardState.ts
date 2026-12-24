@@ -2,6 +2,7 @@ import { businessYearOf } from '../utils/businessCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildAgendaItems,
+  buildOverdueBacklogItems,
   buildAvailableBusinessYears,
   buildFolderLabelMap,
   buildHierarchicalFolderOptions,
@@ -69,8 +70,19 @@ export type DashboardLoadStatus = 'loading' | 'ready' | 'error';
 
 export type ActionErrorSource =
   | { kind: 'refresh' }
-  | { kind: 'toggle_task'; taskId: string }
-  | { kind: 'subtask_status'; subtaskId: string; targetStatus: SubtaskStatus };
+  | {
+      kind: 'toggle_task';
+      taskId: string;
+      /** F08 R17.3: explicit target + chosen actual date are replayed on retry. */
+      completed?: boolean;
+      completedOn?: string;
+    }
+  | {
+      kind: 'subtask_status';
+      subtaskId: string;
+      targetStatus: SubtaskStatus;
+      completedOn?: string;
+    };
 
 interface ActionErrorRecord {
   id: string;
@@ -674,6 +686,9 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         folderId: input.folderId,
         businessYear: input.businessYear,
         notes: input.notes.trim(),
+        ...(input.completedOn !== undefined
+          ? { completedOn: input.completedOn }
+          : {}),
       });
 
       if (!isMountedRef.current) {
@@ -1006,8 +1021,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       if (trimmedTitle.length === 0) {
         return { ok: false, error: 'Vui lòng nhập tên công việc con.' };
       }
-      if (!isValidIsoDateString(input.dueDate)) {
-        return { ok: false, error: 'Vui lòng chọn hạn cho công việc con.' };
+      if (input.dueDate !== null && !isValidIsoDateString(input.dueDate)) {
+        return { ok: false, error: 'Hạn công việc con không hợp lệ.' };
       }
 
       const result = await createSubtaskApi(
@@ -1038,6 +1053,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     async (
       subtaskId: string,
       status: SubtaskStatus,
+      completedOn?: string,
     ): Promise<MutationResult> => {
       if (subtaskInFlightRef.current.has(subtaskId)) {
         return { ok: true };
@@ -1047,7 +1063,10 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       setSubtaskInFlightIds(new Set(subtaskInFlightRef.current));
 
       try {
-        const result = await updateSubtaskApi(subtaskId, { status });
+        const result = await updateSubtaskApi(subtaskId, {
+          status,
+          ...(completedOn !== undefined ? { completedOn } : {}),
+        });
 
         if (!isMountedRef.current) {
           return { ok: false, error: 'Phiên làm việc đã thay đổi.' };
@@ -1078,8 +1097,12 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
 
   // Checklist tick from list rows: failures surface in the global toast with retry.
   const toggleSubtaskFromList = useCallback(
-    async (subtaskId: string, status: SubtaskStatus) => {
-      const result = await updateSubtaskStatus(subtaskId, status);
+    async (
+      subtaskId: string,
+      status: SubtaskStatus,
+      completedOn?: string,
+    ) => {
+      const result = await updateSubtaskStatus(subtaskId, status, completedOn);
       if (!isMountedRef.current || result.ok) {
         return;
       }
@@ -1087,6 +1110,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         kind: 'subtask_status',
         subtaskId,
         targetStatus: status,
+        completedOn,
       });
     },
     [updateSubtaskStatus, reportActionError],
@@ -1120,7 +1144,10 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
   );
 
   const toggleTaskCompletion = useCallback(
-    async (taskId: string) => {
+    async (
+      taskId: string,
+      options: { completed?: boolean; completedOn?: string } = {},
+    ) => {
       if (togglingTaskIdsRef.current.has(taskId)) {
         return;
       }
@@ -1129,7 +1156,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
 
       try {
-        const result = await toggleTaskCompletionApi(taskId);
+        const result = await toggleTaskCompletionApi(taskId, options);
 
         if (!isMountedRef.current) {
           return;
@@ -1143,6 +1170,8 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
           reportActionError(result.message, {
             kind: 'toggle_task',
             taskId,
+            completed: options.completed,
+            completedOn: options.completedOn,
           });
           return;
         }
@@ -1181,10 +1210,14 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
       void toggleSubtaskFromList(
         current.source.subtaskId,
         current.source.targetStatus,
+        current.source.completedOn,
       );
       return;
     }
-    void toggleTaskCompletion(current.source.taskId);
+    void toggleTaskCompletion(current.source.taskId, {
+      completed: current.source.completed,
+      completedOn: current.source.completedOn,
+    });
   }, [loadSnapshot, toggleSubtaskFromList, toggleTaskCompletion]);
 
   const handleSelectTab = useCallback((tab: TaskFilterTab) => {
@@ -1350,7 +1383,9 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     ],
   );
 
-  const agendaItems = useMemo(
+  // F08-04: the full-week agenda is built once; it feeds both the week count and the
+  // 'full_week' scope (the selected-day scope is the only extra pass).
+  const weekAgendaItems = useMemo(
     () =>
       buildAgendaItems(
         yearFiltered.tasks,
@@ -1359,10 +1394,36 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
         today,
         selectedDate,
         weekStartMonday,
-        agendaScope,
+        'full_week',
         yearSubtasks,
       ),
     [
+      yearFiltered.tasks,
+      yearFiltered.events,
+      yearSubtasks,
+      folderLabelMap,
+      today,
+      selectedDate,
+      weekStartMonday,
+    ],
+  );
+
+  const agendaItems = useMemo(
+    () =>
+      agendaScope === 'full_week'
+        ? weekAgendaItems
+        : buildAgendaItems(
+            yearFiltered.tasks,
+            yearFiltered.events,
+            folderLabelMap,
+            today,
+            selectedDate,
+            weekStartMonday,
+            agendaScope,
+            yearSubtasks,
+          ),
+    [
+      weekAgendaItems,
       yearFiltered.tasks,
       yearFiltered.events,
       yearSubtasks,
@@ -1374,27 +1435,19 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     ],
   );
 
-  const totalWeekAgendaCount = useMemo(
+  const totalWeekAgendaCount = weekAgendaItems.length;
+
+  // F08 R18: overdue Leaf-Units whose original due date precedes the displayed week.
+  const overdueBacklogItems = useMemo(
     () =>
-      buildAgendaItems(
+      buildOverdueBacklogItems(
         yearFiltered.tasks,
-        yearFiltered.events,
+        yearSubtasks,
         folderLabelMap,
         today,
-        selectedDate,
         weekStartMonday,
-        'full_week',
-        yearSubtasks,
-      ).length,
-    [
-      yearFiltered.tasks,
-      yearFiltered.events,
-      yearSubtasks,
-      folderLabelMap,
-      today,
-      selectedDate,
-      weekStartMonday,
-    ],
+      ),
+    [yearFiltered.tasks, yearSubtasks, folderLabelMap, today, weekStartMonday],
   );
 
   const actionError = actionErrorRecord?.message ?? null;
@@ -1445,6 +1498,7 @@ export function useDashboardState(options: UseDashboardStateOptions = {}) {
     agendaScope,
     calendarDays,
     agendaItems,
+    overdueBacklogItems,
     totalWeekAgendaCount,
     folderProgress,
     allFolderProgress,

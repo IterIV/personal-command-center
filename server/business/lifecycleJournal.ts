@@ -67,6 +67,8 @@ export interface SubtaskSnapshotSource {
   title: string;
   status: 'open' | 'done' | 'cancelled';
   completed_at: string | null;
+  /** F08 R17: actual completion date; falls back to the VN date of completed_at (legacy). */
+  completed_on?: string | null;
   created_at: string;
 }
 
@@ -354,7 +356,7 @@ export async function appendEventLifecycleSnapshot(
   });
 }
 
-function isoDateInVietnamFromTimestamp(isoTs: string | null): string | null {
+export function isoDateInVietnamFromTimestamp(isoTs: string | null): string | null {
   if (isoTs === null) {
     return null;
   }
@@ -394,7 +396,8 @@ export async function appendSubtaskLifecycleSnapshot(
     eventType,
     occurredAt,
     entityCreatedAt: subtask.created_at,
-    effectiveDate: isoDateInVietnamFromTimestamp(subtask.completed_at),
+    effectiveDate:
+      subtask.completed_on ?? isoDateInVietnamFromTimestamp(subtask.completed_at),
     completedAtTs: subtask.completed_at,
     eventCompletedAt: null,
     businessYear: parentTask.business_year,
@@ -418,7 +421,7 @@ export async function propagateTaskSubtaskSnapshots(
   occurredAt: string,
 ): Promise<void> {
   const subtasksRes = await client.query<SubtaskSnapshotSource>(
-    `SELECT id, task_id, title, status, completed_at, created_at
+    `SELECT id, task_id, title, status, completed_at, completed_on, created_at
        FROM public.task_subtasks
       WHERE task_id = $1
       ORDER BY id ASC`,
@@ -433,7 +436,8 @@ export async function propagateTaskSubtaskSnapshots(
       eventType: 'snapshot_updated',
       occurredAt,
       entityCreatedAt: sub.created_at,
-      effectiveDate: isoDateInVietnamFromTimestamp(sub.completed_at),
+      effectiveDate:
+        sub.completed_on ?? isoDateInVietnamFromTimestamp(sub.completed_at),
       completedAtTs: sub.completed_at,
       eventCompletedAt: null,
       businessYear: task.business_year,

@@ -605,7 +605,7 @@ export function EventDetailDrawer({
   return (
     <div
       data-testid="event-detail-backdrop"
-      className={`fixed inset-0 z-50 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
+      className={`pcc-vv-backdrop z-50 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
         if (
           event.target === event.currentTarget &&
@@ -623,7 +623,7 @@ export function EventDetailDrawer({
         aria-modal="true"
         aria-labelledby="event-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
+        className={`pcc-vv-panel w-full max-w-[460px] bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
       >
         <div
           className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"

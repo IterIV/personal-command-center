@@ -344,7 +344,7 @@ export function QuickFolderModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-center justify-center overflow-hidden touch-none overscroll-none"
+      className="pcc-vv-backdrop z-[60] bg-slate-900/35 p-3 sm:p-4 flex items-center justify-center overflow-hidden touch-none overscroll-none"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !confirmPresence.isMounted) {
           requestClose();
@@ -356,7 +356,7 @@ export function QuickFolderModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-folder-modal-title"
-        className="relative w-full max-w-[520px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto pcc-panel-lock-x"
+        className="relative w-full max-w-[520px] max-h-[calc(var(--pcc-vvh,100dvh)-1.5rem)] sm:max-h-[calc(var(--pcc-vvh,100dvh)-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden my-auto pcc-panel-lock-x"
       >
         <div className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex flex-col gap-1 min-w-0">

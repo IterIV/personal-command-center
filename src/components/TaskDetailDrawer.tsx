@@ -22,6 +22,8 @@ import {
   isValidIsoDateString,
 } from '../utils/dateUtils';
 import { TaskChecklist } from './TaskChecklist';
+import { useCompletionDialog } from './CompletionDateDialog';
+import { describeCompletionTiming } from '../utils/completionTiming';
 import {
   useAnimatedPresence,
   type PresenceState,
@@ -54,12 +56,13 @@ interface TaskDetailDrawerProps {
   subtaskInFlightIds?: ReadonlySet<string>;
   onCreateSubtask?: (
     taskId: string,
-    input: { title: string; dueDate: IsoDateString; notes: string },
+    input: { title: string; dueDate: IsoDateString | null; notes: string },
     clientRequestId: string,
   ) => Promise<MutationResult>;
   onUpdateSubtaskStatus?: (
     subtaskId: string,
     status: SubtaskStatus,
+    completedOn?: string,
   ) => Promise<MutationResult>;
   onRestoreTask?: (taskId: string) => Promise<MutationResult>;
 }
@@ -445,6 +448,17 @@ export function TaskDetailDrawer({
       : 'Công việc đã hoàn thành. Mở lại công việc để thêm hoặc sửa việc con.';
 
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const completion = useCompletionDialog();
+
+  /** F08 R17.2: completing (status -> done) first asks for the actual completion date. */
+  const askCompletionDate = async (): Promise<
+    { completedOn?: string } | null
+  > => {
+    if (task.status === 'done') {
+      return {};
+    }
+    return completion.ask({ title: task.title, dueDate: task.dueDate, today });
+  };
 
   const handleQuickStatusChange = async (nextStatus: TaskStatus) => {
     if (isSubmittingRef.current || isFolderClosed || nextStatus === task.status) {
@@ -459,6 +473,17 @@ export function TaskDetailDrawer({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
+    let completionChoice: { completedOn?: string } = {};
+    if (nextStatus === 'done') {
+      const choice = await askCompletionDate();
+      if (choice === null) {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+      completionChoice = choice;
+    }
+
     const result = await onSave(task.id, {
       title: task.title,
       status: nextStatus,
@@ -467,6 +492,9 @@ export function TaskDetailDrawer({
       folderId: task.folderId,
       businessYear: task.businessYear,
       notes: task.notes,
+      ...(completionChoice.completedOn !== undefined
+        ? { completedOn: completionChoice.completedOn }
+        : {}),
     });
 
     if (!isMountedRef.current) {
@@ -514,6 +542,17 @@ export function TaskDetailDrawer({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
+    let completionChoice: { completedOn?: string } = {};
+    if (status === 'done' && task.status !== 'done') {
+      const choice = await askCompletionDate();
+      if (choice === null) {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+      completionChoice = choice;
+    }
+
     const result = await onSave(task.id, {
       title: trimmedTitle,
       status,
@@ -522,6 +561,9 @@ export function TaskDetailDrawer({
       folderId: normalizedFolderId,
       businessYear,
       notes: normalizedNotes,
+      ...(completionChoice.completedOn !== undefined
+        ? { completedOn: completionChoice.completedOn }
+        : {}),
     });
 
     if (!isMountedRef.current) {
@@ -558,7 +600,7 @@ export function TaskDetailDrawer({
   return (
     <div
       data-testid="task-detail-backdrop"
-      className={`fixed inset-0 z-50 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
+      className={`pcc-vv-backdrop z-50 bg-slate-900/35 overflow-hidden touch-none overscroll-none ${backdropMotionClass}`}
       onMouseDown={(event) => {
         if (
           event.target === event.currentTarget &&
@@ -575,7 +617,7 @@ export function TaskDetailDrawer({
         aria-modal="true"
         aria-labelledby="task-detail-drawer-title"
         onAnimationEnd={onPanelAnimationEnd}
-        className={`fixed top-0 right-0 bottom-0 w-full max-w-[460px] h-dvh max-h-dvh bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
+        className={`pcc-vv-panel w-full max-w-[460px] bg-white border-l border-slate-200 shadow-xl shadow-slate-900/10 flex flex-col overflow-hidden pcc-panel-lock-x ${panelMotionClass}`}
       >
         <div
           className="min-h-[76px] px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0"
@@ -1001,8 +1043,27 @@ export function TaskDetailDrawer({
 
                 {task.completedAt !== null && (
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-600 font-medium">Ngày hoàn thành</span>
+                    <span className="text-slate-600 font-medium">Ngày hoàn thành thực tế</span>
                     <span className="font-medium text-emerald-700 tabular-nums">
+                      {formatShortDayMonth(task.completedAt)}/{task.completedAt.slice(0, 4)}
+                    </span>
+                  </div>
+                )}
+                {task.completedAt !== null && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-600 font-medium">Hoàn thành so với hạn</span>
+                    <span
+                      data-testid="task-completion-timing"
+                      className="font-medium text-slate-800"
+                    >
+                      {describeCompletionTiming(task.dueDate, task.completedAt)}
+                    </span>
+                  </div>
+                )}
+                {task.completedAt !== null && task.completedAtTs !== null && task.completedAtTs !== undefined && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-600 font-medium">Xác nhận lúc</span>
+                    <span className="font-medium text-slate-700 tabular-nums">
                       {formatCompletedAtLabel(task)}
                     </span>
                   </div>
@@ -1131,6 +1192,7 @@ export function TaskDetailDrawer({
             void handleQuickStatusChange('cancelled');
           }}
         />
+        {completion.dialog}
       </div>
     </div>
   );

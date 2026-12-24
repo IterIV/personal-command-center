@@ -9,6 +9,7 @@ import {
 import { useDashboardState } from '../state/useDashboardState';
 import type {
   CalendarEvent,
+  SubtaskStatus,
   CreateEventInput,
   CreateFolderInput,
   CreateTaskInput,
@@ -29,6 +30,7 @@ import { KPISummary } from './KPISummary';
 import { QuickEventModal } from './QuickEventModal';
 import { QuickFolderModal } from './QuickFolderModal';
 import { QuickTaskModal } from './QuickTaskModal';
+import { useCompletionDialog } from './CompletionDateDialog';
 import { ReportPanel } from './ReportPanel';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
 import { TaskPanel } from './TaskPanel';
@@ -115,6 +117,7 @@ export function DashboardPage({
     agendaScope,
     calendarDays,
     agendaItems,
+    overdueBacklogItems,
     totalWeekAgendaCount,
     folderProgress,
     allFolderProgress,
@@ -150,6 +153,67 @@ export function DashboardPage({
     handleSelectDate,
     handleRefresh,
   } = useDashboardState({ onSessionExpired });
+
+  // F08 R17.2: completing from a list/folder row asks for the actual completion date first;
+  // reopening is immediate. Refs keep the handlers stable so memoised rows do not re-render.
+  const completion = useCompletionDialog();
+  const completionTasksRef = useRef(allUnfilteredTasks);
+  completionTasksRef.current = allUnfilteredTasks;
+  const completionSubtasksRef = useRef(allSubtasks);
+  completionSubtasksRef.current = allSubtasks;
+  const completionTodayRef = useRef(today);
+  completionTodayRef.current = today;
+
+  const handleToggleTaskComplete = useCallback(
+    async (taskId: string) => {
+      const task = completionTasksRef.current.find((item) => item.id === taskId);
+      if (task === undefined) {
+        return;
+      }
+      if (task.status === 'done') {
+        await toggleTaskCompletion(taskId, { completed: false });
+        return;
+      }
+      const choice = await completion.ask({
+        title: task.title,
+        dueDate: task.dueDate,
+        today: completionTodayRef.current,
+      });
+      if (choice === null) {
+        return;
+      }
+      await toggleTaskCompletion(taskId, {
+        completed: true,
+        ...(choice.completedOn !== undefined
+          ? { completedOn: choice.completedOn }
+          : {}),
+      });
+    },
+    [completion.ask, toggleTaskCompletion],
+  );
+
+  const handleToggleSubtask = useCallback(
+    async (subtaskId: string, nextStatus: SubtaskStatus) => {
+      if (nextStatus !== 'done') {
+        await toggleSubtaskFromList(subtaskId, nextStatus);
+        return;
+      }
+      const sub = completionSubtasksRef.current.find((item) => item.id === subtaskId);
+      if (sub === undefined) {
+        return;
+      }
+      const choice = await completion.ask({
+        title: sub.title,
+        dueDate: sub.dueDate,
+        today: completionTodayRef.current,
+      });
+      if (choice === null) {
+        return;
+      }
+      await toggleSubtaskFromList(subtaskId, 'done', choice.completedOn);
+    },
+    [completion.ask, toggleSubtaskFromList],
+  );
 
   const selectedTask = useMemo(
     () =>
@@ -883,8 +947,8 @@ export function DashboardPage({
             onSelectTab={handleSelectTab}
             onClearKpiFilter={handleClearKpiFilter}
             onChangeSort={setSortBy}
-            onToggleTaskComplete={toggleTaskCompletion}
-            onToggleSubtask={toggleSubtaskFromList}
+            onToggleTaskComplete={handleToggleTaskComplete}
+            onToggleSubtask={handleToggleSubtask}
             onSelectTask={handleOpenTaskDetailFromDashboard}
           />
 
@@ -894,6 +958,7 @@ export function DashboardPage({
               selectedDate={selectedDate}
               days={calendarDays}
               agendaItems={agendaItems}
+              overdueBacklogItems={overdueBacklogItems}
               agendaScope={agendaScope}
               totalWeekAgendaCount={totalWeekAgendaCount}
               onPreviousWeek={handlePreviousWeek}
@@ -943,7 +1008,7 @@ export function DashboardPage({
           onOpenCreateTaskInFolder={handleOpenCreateTaskInFolder}
           onOpenCreateEventInFolder={handleOpenCreateEventInFolder}
           onOpenCreateChildFolder={handleOpenCreateChildFolder}
-          onToggleTaskComplete={toggleTaskCompletion}
+          onToggleTaskComplete={handleToggleTaskComplete}
           onSelectTask={handleOpenTaskDetailFromFolder}
           onSelectEvent={handleOpenEventDetailFromFolder}
           onSaveFolder={handleSaveFolderDetail}
@@ -1032,6 +1097,8 @@ export function DashboardPage({
           onSubmit={handleCreateEventSubmit}
         />
       )}
+
+      {completion.dialog}
 
       <ToastNotification toast={activeToast} />
     </div>

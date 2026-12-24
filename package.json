@@ -20,7 +20,9 @@
     "auth:unlock": "tsx server/scripts/unlock-auth.ts",
     "auth:test": "tsx server/scripts/test-auth-security.ts",
     "business:test": "tsx server/scripts/test-business-api.ts",
-    "calendar:test": "tsx server/scripts/test-business-calendar.ts"
+    "calendar:test": "tsx server/scripts/test-business-calendar.ts",
+    "f08:test": "tsx server/scripts/test-f08-unit.ts",
+    "f08:db-test": "tsx server/scripts/test-f08-isolated.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

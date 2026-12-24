@@ -14,6 +14,8 @@ import {
 
 interface WeeklyAgendaProps {
   items: AgendaItem[];
+  /** F08 R18: open overdue Leaf-Units whose original due date precedes the displayed week. */
+  overdueBacklogItems: AgendaItem[];
   selectedDate: IsoDateString;
   agendaScope: AgendaScope;
   totalWeekCount: number;
@@ -26,6 +28,7 @@ const MAX_COLLAPSED_ITEMS = 6;
 
 export function WeeklyAgenda({
   items,
+  overdueBacklogItems,
   selectedDate,
   agendaScope,
   totalWeekCount,
@@ -34,18 +37,20 @@ export function WeeklyAgenda({
   onSelectTask,
 }: WeeklyAgendaProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [showBacklog, setShowBacklog] = useState(false);
   const isSelectedDay = agendaScope === 'selected_day';
 
   useEffect(() => {
     setIsExpanded(false);
-  }, [selectedDate, agendaScope]);
+  }, [selectedDate, agendaScope, showBacklog]);
 
-  const hasOverflowItems = items.length > MAX_COLLAPSED_ITEMS;
+  const listItems = showBacklog ? overdueBacklogItems : items;
+  const hasOverflowItems = listItems.length > MAX_COLLAPSED_ITEMS;
   const visibleItems =
     hasOverflowItems && !isExpanded
-      ? items.slice(0, MAX_COLLAPSED_ITEMS)
-      : items;
-  const hiddenCount = items.length - visibleItems.length;
+      ? listItems.slice(0, MAX_COLLAPSED_ITEMS)
+      : listItems;
+  const hiddenCount = listItems.length - visibleItems.length;
 
   const renderAgendaRow = (item: AgendaItem) => {
     const isEvent = item.kind === 'event';
@@ -56,6 +61,11 @@ export function WeeklyAgenda({
         : item.isDone
           ? 'Xong'
           : 'Đến hạn';
+    // F08 R18: a green row sits on its ACTUAL completion day; show the original deadline.
+    const dueHint =
+      !isEvent && item.dueDate !== undefined && item.dueDate !== null && (item.isDone || (item.isOverdue && showBacklog))
+        ? ` · Hạn ${formatShortDayMonth(item.dueDate)}`
+        : '';
 
     return (
       <li key={`${item.kind}-${item.id}`}>
@@ -125,6 +135,7 @@ export function WeeklyAgenda({
             </div>
             <p className="text-[11.5px] text-slate-500 truncate mt-0.5">
               {isEvent ? 'Sự kiện' : 'Công việc'} · {item.subtitle}
+              {dueHint}
             </p>
           </div>
         </button>
@@ -133,7 +144,7 @@ export function WeeklyAgenda({
   };
 
   const groupedByDate: Array<{ date: IsoDateString; items: AgendaItem[] }> = [];
-  if (!isSelectedDay) {
+  if (!isSelectedDay && !showBacklog) {
     for (const item of visibleItems) {
       const lastGroup = groupedByDate[groupedByDate.length - 1];
       if (lastGroup && lastGroup.date === item.date) {
@@ -151,28 +162,68 @@ export function WeeklyAgenda({
           Lịch trình và thời hạn
         </h3>
 
+        {!showBacklog && (
+          <button
+            type="button"
+            onClick={() =>
+              onChangeScope(isSelectedDay ? 'full_week' : 'selected_day')
+            }
+            className="min-h-[44px] -my-2 px-2 -mr-2 rounded-lg text-[12px] font-medium text-[#2563EB] hover:bg-blue-50/70 whitespace-nowrap shrink-0 tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+          >
+            {isSelectedDay
+              ? `Cả tuần (${totalWeekCount})`
+              : `Ngày ${formatShortDayMonth(selectedDate)}`}
+          </button>
+        )}
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Chế độ xem lịch trình"
+        className="mt-1.5 flex items-center gap-1.5"
+      >
         <button
           type="button"
-          onClick={() =>
-            onChangeScope(isSelectedDay ? 'full_week' : 'selected_day')
-          }
-          className="min-h-[44px] -my-2 px-2 -mr-2 rounded-lg text-[12px] font-medium text-[#2563EB] hover:bg-blue-50/70 whitespace-nowrap shrink-0 tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+          role="tab"
+          aria-selected={!showBacklog}
+          onClick={() => setShowBacklog(false)}
+          className={`min-h-[44px] px-3 rounded-xl text-[12.5px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+            !showBacklog
+              ? 'bg-blue-50 text-[#2563EB]'
+              : 'text-slate-600 hover:bg-slate-50'
+          }`}
         >
-          {isSelectedDay
-            ? `Cả tuần (${totalWeekCount})`
-            : `Ngày ${formatShortDayMonth(selectedDate)}`}
+          Lịch tuần
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={showBacklog}
+          data-testid="overdue-backlog-tab"
+          onClick={() => setShowBacklog(true)}
+          className={`min-h-[44px] px-3 rounded-xl text-[12.5px] font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+            showBacklog
+              ? 'bg-red-50 text-red-700'
+              : overdueBacklogItems.length > 0
+                ? 'text-red-700 hover:bg-red-50/70'
+                : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          Quá hạn từ tuần trước ({overdueBacklogItems.length})
         </button>
       </div>
 
-      {items.length === 0 ? (
+      {listItems.length === 0 ? (
         <p className="mt-2.5 py-3 text-[12.5px] text-slate-400">
-          {isSelectedDay
-            ? `Không có sự kiện hoặc công việc đến hạn trong ngày ${formatShortDayMonth(
-                selectedDate,
-              )}.`
-            : 'Không có sự kiện hoặc công việc đến hạn trong tuần này.'}
+          {showBacklog
+            ? 'Không có việc quá hạn từ các tuần trước.'
+            : isSelectedDay
+              ? `Không có sự kiện hoặc công việc đến hạn trong ngày ${formatShortDayMonth(
+                  selectedDate,
+                )}.`
+              : 'Không có sự kiện hoặc công việc đến hạn trong tuần này.'}
         </p>
-      ) : isSelectedDay ? (
+      ) : isSelectedDay || showBacklog ? (
         <ul className="mt-1.5 space-y-0.5">
           {visibleItems.map(renderAgendaRow)}
         </ul>

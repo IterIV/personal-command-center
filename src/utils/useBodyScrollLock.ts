@@ -13,6 +13,59 @@ let prevBodyLeft = '';
 let prevBodyRight = '';
 let prevBodyWidth = '';
 let prevBodyTouchAction = '';
+let detachViewportTracking: (() => void) | null = null;
+
+/**
+ * F08-03: iPad keyboard + dynamic viewport. While any modal/drawer is open, mirror the
+ * VISUAL viewport (the part of the page not covered by the on-screen keyboard) into
+ * `--pcc-vvh` / `--pcc-vv-top`, which `.pcc-vv-backdrop` / `.pcc-vv-panel` consume. The
+ * header and footer stay on screen and only the body scrolls. A focused field is also
+ * scrolled into view inside its own scroll container (never the locked page).
+ */
+function attachViewportTracking(): () => void {
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+
+  const apply = () => {
+    const height = vv?.height ?? window.innerHeight;
+    const top = vv?.offsetTop ?? 0;
+    root.style.setProperty('--pcc-vvh', `${Math.round(height)}px`);
+    root.style.setProperty('--pcc-vv-top', `${Math.round(top)}px`);
+  };
+
+  let focusTimer: number | undefined;
+  const revealFocused = () => {
+    window.clearTimeout(focusTimer);
+    // Wait for the keyboard animation to settle before measuring.
+    focusTimer = window.setTimeout(() => {
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLElement &&
+        el.matches('input, textarea, select, [contenteditable="true"]')
+      ) {
+        el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+    }, 250);
+  };
+
+  apply();
+  vv?.addEventListener('resize', apply);
+  vv?.addEventListener('scroll', apply);
+  window.addEventListener('orientationchange', apply);
+  document.addEventListener('focusin', revealFocused);
+  vv?.addEventListener('resize', revealFocused);
+
+  return () => {
+    window.clearTimeout(focusTimer);
+    vv?.removeEventListener('resize', apply);
+    vv?.removeEventListener('scroll', apply);
+    window.removeEventListener('orientationchange', apply);
+    document.removeEventListener('focusin', revealFocused);
+    vv?.removeEventListener('resize', revealFocused);
+    root.style.removeProperty('--pcc-vvh');
+    root.style.removeProperty('--pcc-vv-top');
+  };
+}
 
 function acquireBodyScrollLock(): void {
   activeLockCount += 1;
@@ -41,6 +94,8 @@ function acquireBodyScrollLock(): void {
   bodyStyle.right = '0';
   bodyStyle.width = '100%';
   bodyStyle.touchAction = 'none';
+
+  detachViewportTracking = attachViewportTracking();
 }
 
 function releaseBodyScrollLock(): void {
@@ -51,6 +106,9 @@ function releaseBodyScrollLock(): void {
   if (activeLockCount > 0) {
     return;
   }
+
+  detachViewportTracking?.();
+  detachViewportTracking = null;
 
   const htmlStyle = document.documentElement.style;
   const bodyStyle = document.body.style;

@@ -528,10 +528,14 @@ function ReportBody({ report }: { report: PeriodicReportDto }) {
               <span className="text-[13.5px] font-medium text-slate-900 break-words">{t.title}</span>
               <span className="text-[12px] text-slate-500 tabular-nums">
                 {t.rootFolderName !== null ? `${t.rootFolderName}${t.folderName && t.folderName !== t.rootFolderName ? ` › ${t.folderName}` : ''}` : 'Không gắn hồ sơ'}
-                {' · '}
-                {t.completedAtTs !== null ? formatCreatedAtVietnam(t.completedAtTs) : formatDmy(t.completedAt)}
+                {' · Hoàn thành '}
+                {formatDmy(t.completedAt)}
+                {t.completedAtTs !== null ? ` · xác nhận ${formatCreatedAtVietnam(t.completedAtTs)}` : ''}
               </span>
               <span className="flex flex-wrap gap-1.5">
+                {t.businessYear !== t.resultYear && (
+                  <Badge tone="blue">{`Năm gán ${t.businessYear} · kết quả ${t.resultYear}`}</Badge>
+                )}
                 {t.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
                 {t.isLegacyRecord && <Badge tone="amber">Dữ liệu cũ · không có giờ</Badge>}
               </span>
@@ -545,12 +549,16 @@ function ReportBody({ report }: { report: PeriodicReportDto }) {
               <span className="text-[12px] text-slate-500 tabular-nums">
                 {s.parentTitleSnapshot ?? 'Công việc lớn'}
                 {s.rootFolderName !== null ? ` · ${s.rootFolderName}` : ''}
-                {' · '}
-                {s.completedAtTs !== null ? formatCreatedAtVietnam(s.completedAtTs) : formatDmy(s.completedAt)}
+                {' · Hoàn thành '}
+                {formatDmy(s.completedAt)}
+                {s.completedAtTs !== null ? ` · xác nhận ${formatCreatedAtVietnam(s.completedAtTs)}` : ''}
               </span>
-              {s.isRecompletion && (
-                <span className="flex gap-1.5">
-                  <Badge tone="blue">Hoàn thành lại</Badge>
+              {(s.isRecompletion || s.businessYear !== s.resultYear) && (
+                <span className="flex flex-wrap gap-1.5">
+                  {s.businessYear !== s.resultYear && (
+                    <Badge tone="blue">{`Năm gán ${s.businessYear} · kết quả ${s.resultYear}`}</Badge>
+                  )}
+                  {s.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
                 </span>
               )}
             </li>
@@ -561,6 +569,24 @@ function ReportBody({ report }: { report: PeriodicReportDto }) {
             <EventLine key={e.id} item={e} />
           ))}
         </Disclosure>
+        {(details.lateConfirmedResults ?? []).length > 0 && (
+          <Disclosure
+            title="Việc xác nhận muộn (hoàn thành trước kỳ)"
+            count={(details.lateConfirmedResults ?? []).length}
+            testId="report-details-late-results"
+          >
+            {(details.lateConfirmedResults ?? []).map((r) => (
+              <li key={`${r.kind}:${r.id}`} className="py-2 flex flex-col gap-0.5">
+                <span className="text-[13.5px] font-medium text-slate-900 break-words">{r.title}</span>
+                <span className="text-[12px] text-slate-500 tabular-nums">
+                  Hoàn thành {formatDmy(r.completedAt)} · xác nhận {formatCreatedAtVietnam(r.confirmedAt)}
+                  {' · '}
+                  {r.kind === 'subtask' ? 'Việc con' : 'Công việc'} (không cộng vào số đếm kỳ này)
+                </span>
+              </li>
+            ))}
+          </Disclosure>
+        )}
         {summary.lateConfirmedEventsCount !== null && (
           <Disclosure
             title="Sự kiện xác nhận muộn"

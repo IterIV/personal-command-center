@@ -37,6 +37,7 @@ const MIGRATIONS = [
   'supabase/migrations/202612190004_f06_2_auth_runtime_grants.sql',
   'supabase/migrations/202612190005_f06_4_event_status_and_folder.sql',
   'supabase/migrations/202612200006_f07_1_folder_task_hierarchy_and_lifecycle.sql',
+  'supabase/migrations/202612220007_f08_completion_date_and_optional_subtask_due.sql',
 ];
 
 function parseLocalAdminUrl(rawUrl: string | undefined): URL {

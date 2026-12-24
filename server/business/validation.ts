@@ -8,6 +8,7 @@ import type {
   SubtaskStatus,
   TaskPriority,
   TaskStatus,
+  ToggleTaskPayload,
   UpdateEventPayload,
   UpdateFolderPayload,
   UpdateSubtaskPayload,
@@ -73,6 +74,7 @@ const ALLOWED_CREATE_TASK_FIELDS = new Set([
   'clientRequestId',
 ]);
 const ALLOWED_UPDATE_TASK_FIELDS = new Set([
+  'completedOn',
   'title',
   'status',
   'dueDate',
@@ -114,9 +116,11 @@ const ALLOWED_CREATE_SUBTASK_FIELDS = new Set([
   'position',
   'clientRequestId',
 ]);
+const ALLOWED_TOGGLE_TASK_FIELDS = new Set(['completed', 'completedOn']);
 const ALLOWED_UPDATE_SUBTASK_FIELDS = new Set([
   'title',
   'dueDate',
+  'completedOn',
   'status',
   'position',
   'notes',
@@ -565,6 +569,17 @@ export function validateUpdateTaskPayload(
     return notesRes;
   }
 
+  let completedOnValue: string | undefined;
+  if (body.completedOn !== undefined) {
+    if (!isValidIsoDate(body.completedOn)) {
+      return {
+        ok: false,
+        error: 'Ngày hoàn thành thực tế (completedOn) phải đúng định dạng YYYY-MM-DD.',
+      };
+    }
+    completedOnValue = body.completedOn;
+  }
+
   return {
     ok: true,
     value: {
@@ -575,6 +590,7 @@ export function validateUpdateTaskPayload(
       folderId: folderIdRes.value,
       businessYear: yearRes.value,
       notes: notesRes.value,
+      ...(completedOnValue !== undefined ? { completedOn: completedOnValue } : {}),
     },
   };
 }
@@ -743,11 +759,16 @@ export function validateCreateSubtaskPayload(
     return titleRes;
   }
 
-  if (!isValidIsoDate(body.dueDate)) {
-    return {
-      ok: false,
-      error: 'Thời hạn công việc con (dueDate) là bắt buộc và phải đúng định dạng YYYY-MM-DD.',
-    };
+  // F08 R17.5: a subtask may have no deadline (absent / null).
+  let subtaskDueDate: string | null = null;
+  if (body.dueDate !== undefined && body.dueDate !== null) {
+    if (!isValidIsoDate(body.dueDate)) {
+      return {
+        ok: false,
+        error: 'Thời hạn công việc con (dueDate) phải đúng định dạng YYYY-MM-DD hoặc để trống.',
+      };
+    }
+    subtaskDueDate = body.dueDate;
   }
 
   const notesRes = parseOptionalNotesOrLocation(body.notes, 'Ghi chú', 2000);
@@ -779,7 +800,7 @@ export function validateCreateSubtaskPayload(
     ok: true,
     value: {
       title: titleRes.value,
-      dueDate: body.dueDate,
+      dueDate: subtaskDueDate,
       notes: notesRes.value,
       position,
       clientRequestId,
@@ -821,13 +842,26 @@ export function validateUpdateSubtaskPayload(
   }
 
   if (body.dueDate !== undefined) {
-    if (!isValidIsoDate(body.dueDate)) {
+    if (body.dueDate === null) {
+      result.dueDate = null;
+    } else if (!isValidIsoDate(body.dueDate)) {
       return {
         ok: false,
-        error: 'Thời hạn công việc con (dueDate) không được để trống và phải đúng định dạng YYYY-MM-DD.',
+        error: 'Thời hạn công việc con (dueDate) phải đúng định dạng YYYY-MM-DD hoặc để trống.',
+      };
+    } else {
+      result.dueDate = body.dueDate;
+    }
+  }
+
+  if (body.completedOn !== undefined) {
+    if (!isValidIsoDate(body.completedOn)) {
+      return {
+        ok: false,
+        error: 'Ngày hoàn thành thực tế (completedOn) phải đúng định dạng YYYY-MM-DD.',
       };
     }
-    result.dueDate = body.dueDate;
+    result.completedOn = body.completedOn;
   }
 
   if (body.status !== undefined) {
@@ -863,4 +897,40 @@ export function validateUpdateSubtaskPayload(
   }
 
   return { ok: true, value: result };
+}
+
+/**
+ * F08 R17.3: optional body for POST /tasks/:id/toggle. An empty/absent body keeps the
+ * legacy invert behaviour; `completed` makes the target explicit (idempotent retry).
+ */
+export function validateToggleTaskPayload(
+  body: unknown,
+): ValidationResult<ToggleTaskPayload> {
+  if (body === undefined || body === null) {
+    return { ok: true, value: {} };
+  }
+  if (!isPlainObject(body)) {
+    return { ok: false, error: 'Payload phải là đối tượng JSON.' };
+  }
+  const unknownError = rejectUnknownFields(body, ALLOWED_TOGGLE_TASK_FIELDS);
+  if (unknownError !== null) {
+    return { ok: false, error: unknownError };
+  }
+  const value: ToggleTaskPayload = {};
+  if (body.completed !== undefined) {
+    if (typeof body.completed !== 'boolean') {
+      return { ok: false, error: 'Trường completed phải là true hoặc false.' };
+    }
+    value.completed = body.completed;
+  }
+  if (body.completedOn !== undefined) {
+    if (!isValidIsoDate(body.completedOn)) {
+      return {
+        ok: false,
+        error: 'Ngày hoàn thành thực tế (completedOn) phải đúng định dạng YYYY-MM-DD.',
+      };
+    }
+    value.completedOn = body.completedOn;
+  }
+  return { ok: true, value };
 }

@@ -5,6 +5,7 @@ import type {
   BusinessYearFilter,
   CalendarDaySummary,
   CalendarEvent,
+  CalendarTaskEntry,
   EventStatus,
   Folder,
   FolderProgress,
@@ -380,7 +381,7 @@ export function buildDayUnits(
           task,
           subtask: sub,
           isDone,
-          isOverdue: !isDone && sub.dueDate < today,
+          isOverdue: !isDone && targetDate < today,
           isParentOverdueSafeguard: false,
           dueDate: sub.dueDate,
         });
@@ -419,7 +420,8 @@ export function buildOverdueUnits(
     }
     const taskSubs = subtasksByTaskId.get(task.id) ?? [];
     const overdueSubs = taskSubs.filter(
-      (sub) => sub.status === 'open' && sub.dueDate < today,
+      (sub) =>
+        sub.status === 'open' && sub.dueDate !== null && sub.dueDate < today,
     );
     if (overdueSubs.length > 0) {
       for (const sub of overdueSubs) {
@@ -466,7 +468,10 @@ export function buildUpcomingUnits(
     const taskSubs = subtasksByTaskId.get(task.id) ?? [];
     const upcomingSubs = taskSubs.filter(
       (sub) =>
-        sub.status === 'open' && sub.dueDate > today && sub.dueDate <= upcomingEnd,
+        sub.status === 'open' &&
+        sub.dueDate !== null &&
+        sub.dueDate > today &&
+        sub.dueDate <= upcomingEnd,
     );
     if (upcomingSubs.length > 0) {
       for (const sub of upcomingSubs) {
@@ -511,6 +516,21 @@ function getSubtaskCompletedIsoDateInVietnam(
     return null;
   }
   return getTodayIsoInVietnam(date);
+}
+
+/**
+ * F08 R17: ACTUAL completion date of a subtask. `completedOn` is authoritative; rows without
+ * it (legacy / older server) fall back to the VN date of the confirmation timestamp.
+ */
+export function getSubtaskCompletionDate(
+  subtask: TaskSubtask,
+): IsoDateString | null {
+  if (subtask.status !== 'done') {
+    return null;
+  }
+  return (
+    subtask.completedOn ?? getSubtaskCompletedIsoDateInVietnam(subtask.completedAt)
+  );
 }
 
 export function sortDisplayUnits(
@@ -588,8 +608,8 @@ export function computeKpiMetrics(
     }
     const taskSubs = subtasksByTaskId.get(task.id) ?? [];
     for (const sub of taskSubs) {
-      if (sub.status === 'done' && sub.completedAt !== null) {
-        const subDoneDate = getSubtaskCompletedIsoDateInVietnam(sub.completedAt);
+      if (sub.status === 'done') {
+        const subDoneDate = getSubtaskCompletionDate(sub);
         if (
           subDoneDate !== null &&
           isDateInRange(subDoneDate, currentWeekStart, currentWeekEnd)
@@ -1074,6 +1094,120 @@ export function findFolderProgressById(
   return null;
 }
 
+/**
+ * F08 R18: dated, categorised leaf units for the weekly calendar. Every unit has exactly ONE
+ * category and ONE date (no carry-forward of overdue items):
+ *  - overdue (red)   : open + due < today, on its ORIGINAL due date. Uses the Leaf-Unit R02
+ *                      rule (buildOverdueUnits) so the total equals the KPI "Quá hạn".
+ *  - pending (orange): open + due >= today, on its due date.
+ *  - done (green)    : done, on its ACTUAL completion date.
+ * A parent task is hidden on a date where one of its own subtask entries already sits
+ * (Leaf-Unit de-duplication, same rule as buildDayUnits).
+ */
+export function buildCalendarTaskEntries(
+  tasks: Task[],
+  subtasksByTaskId: Map<string, TaskSubtask[]>,
+  today: IsoDateString,
+): CalendarTaskEntry[] {
+  const entries: CalendarTaskEntry[] = [];
+
+  for (const unit of buildOverdueUnits(tasks, subtasksByTaskId, today)) {
+    if (unit.dueDate !== null) {
+      entries.push({ date: unit.dueDate, category: 'overdue', unit });
+    }
+  }
+
+  for (const task of tasks) {
+    if (task.status === 'cancelled') {
+      continue;
+    }
+    const activeSubs = (subtasksByTaskId.get(task.id) ?? []).filter(
+      (sub) => sub.status !== 'cancelled',
+    );
+    const occupiedDates = new Set<IsoDateString>();
+
+    for (const sub of activeSubs) {
+      if (sub.status === 'done') {
+        const doneOn = getSubtaskCompletionDate(sub);
+        if (doneOn === null) {
+          continue;
+        }
+        occupiedDates.add(doneOn);
+        entries.push({
+          date: doneOn,
+          category: 'done',
+          unit: {
+            kind: 'subtask',
+            unitKey: `subtask:${sub.id}`,
+            task,
+            subtask: sub,
+            isDone: true,
+            isOverdue: false,
+            isParentOverdueSafeguard: false,
+            dueDate: sub.dueDate,
+          },
+        });
+      } else if (sub.dueDate !== null) {
+        occupiedDates.add(sub.dueDate);
+        if (sub.dueDate >= today) {
+          entries.push({
+            date: sub.dueDate,
+            category: 'pending',
+            unit: {
+              kind: 'subtask',
+              unitKey: `subtask:${sub.id}`,
+              task,
+              subtask: sub,
+              isDone: false,
+              isOverdue: false,
+              isParentOverdueSafeguard: false,
+              dueDate: sub.dueDate,
+            },
+          });
+        }
+      }
+    }
+
+    if (task.status === 'done') {
+      if (task.completedAt !== null && !occupiedDates.has(task.completedAt)) {
+        entries.push({
+          date: task.completedAt,
+          category: 'done',
+          unit: {
+            kind: 'task',
+            unitKey: `task:${task.id}`,
+            task,
+            isDone: true,
+            isOverdue: false,
+            isParentOverdueSafeguard: false,
+            dueDate: task.dueDate,
+          },
+        });
+      }
+    } else if (
+      task.dueDate !== null &&
+      task.dueDate >= today &&
+      !occupiedDates.has(task.dueDate)
+    ) {
+      entries.push({
+        date: task.dueDate,
+        category: 'pending',
+        unit: {
+          kind: 'task',
+          unitKey: `task:${task.id}`,
+          task,
+          isDone: false,
+          isOverdue: false,
+          isParentOverdueSafeguard: false,
+          dueDate: task.dueDate,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
 export function buildWeeklyCalendarDays(
   weekStartMonday: IsoDateString,
   today: IsoDateString,
@@ -1084,11 +1218,25 @@ export function buildWeeklyCalendarDays(
 ): CalendarDaySummary[] {
   const weekDates = getWeekDates(weekStartMonday);
   const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
+  const entries = buildCalendarTaskEntries(tasks, subtasksByTaskId, today);
 
   return weekDates.map((date) => {
-    const dayUnits = buildDayUnits(tasks, subtasksByTaskId, date, today);
-    const taskCount = dayUnits.length;
-    const overdueTaskCount = dayUnits.filter((u) => u.isOverdue).length;
+    let overdueTaskCount = 0;
+    let pendingTaskCount = 0;
+    let completedTaskCount = 0;
+    for (const entry of entries) {
+      if (entry.date !== date) {
+        continue;
+      }
+      if (entry.category === 'overdue') {
+        overdueTaskCount += 1;
+      } else if (entry.category === 'pending') {
+        pendingTaskCount += 1;
+      } else {
+        completedTaskCount += 1;
+      }
+    }
+    const taskCount = overdueTaskCount + pendingTaskCount + completedTaskCount;
 
     let eventCount = 0;
     for (const event of events) {
@@ -1105,6 +1253,8 @@ export function buildWeeklyCalendarDays(
       isSelected: date === selectedDate,
       taskCount,
       overdueTaskCount,
+      pendingTaskCount,
+      completedTaskCount,
       eventCount,
       totalCount: taskCount + eventCount,
     };
@@ -1122,6 +1272,66 @@ export function isDateVisibleInCalendarScope(
   }
   const weekEndSunday = addDays(weekStartMonday, 6);
   return isDateInRange(date, weekStartMonday, weekEndSunday);
+}
+
+function toTaskAgendaItem(entry: CalendarTaskEntry, folderName: string): AgendaItem {
+  const { unit } = entry;
+  const common = {
+    date: entry.date,
+    isOverdue: entry.category === 'overdue',
+    isDone: entry.category === 'done',
+    isParentOverdueSafeguard: unit.isParentOverdueSafeguard,
+    priority: unit.task.priority,
+    category: entry.category,
+    dueDate: unit.dueDate,
+  };
+  if (unit.kind === 'subtask' && unit.subtask) {
+    return {
+      ...common,
+      id: unit.subtask.id,
+      kind: 'subtask',
+      parentTaskId: unit.task.id,
+      title: unit.subtask.title,
+      subtitle: `Thuộc: ${unit.task.title} · ${folderName}`,
+    };
+  }
+  return {
+    ...common,
+    id: unit.task.id,
+    kind: 'task',
+    title: unit.task.title,
+    subtitle: `${folderName} · ${PRIORITY_LABEL[unit.task.priority]}`,
+  };
+}
+
+/**
+ * F08 R18: the "Quá hạn từ tuần trước" tab — open overdue Leaf-Units whose ORIGINAL due date
+ * is before the displayed week's Monday. Oldest first, then priority.
+ */
+export function buildOverdueBacklogItems(
+  tasks: Task[],
+  subtasks: TaskSubtask[],
+  folderLabelMap: Record<string, string>,
+  today: IsoDateString,
+  weekStartMonday: IsoDateString,
+): AgendaItem[] {
+  const subtasksByTaskId = groupSubtasksByTaskId(subtasks);
+  return buildCalendarTaskEntries(tasks, subtasksByTaskId, today)
+    .filter((entry) => entry.category === 'overdue' && entry.date < weekStartMonday)
+    .map((entry) =>
+      toTaskAgendaItem(
+        entry,
+        entry.unit.task.folderId !== null
+          ? (folderLabelMap[entry.unit.task.folderId] ?? 'Công việc độc lập')
+          : 'Công việc độc lập',
+      ),
+    )
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        PRIORITY_WEIGHT[a.priority ?? 'normal'] - PRIORITY_WEIGHT[b.priority ?? 'normal'] ||
+        a.title.localeCompare(b.title, 'vi'),
+    );
 }
 
 export function buildAgendaItems(
@@ -1170,46 +1380,22 @@ export function buildAgendaItems(
         startTime: event.isAllDay ? null : event.startTime,
         isDone: event.status === 'completed' || event.status === 'cancelled',
         eventStatus: event.status,
+        category: 'event',
       };
     });
 
-  const targetDates =
-    scope === 'selected_day' ? [selectedDate] : getWeekDates(weekStartMonday);
+  const folderNameOf = (task: Task): string =>
+    task.folderId !== null
+      ? (folderLabelMap[task.folderId] ?? 'Công việc độc lập')
+      : 'Công việc độc lập';
 
-  const taskItems: AgendaItem[] = [];
-  for (const date of targetDates) {
-    const units = buildDayUnits(tasks, subtasksByTaskId, date, today);
-    for (const unit of units) {
-      const folderName =
-        unit.task.folderId !== null
-          ? (folderLabelMap[unit.task.folderId] ?? 'Công việc độc lập')
-          : 'Công việc độc lập';
-      if (unit.kind === 'subtask' && unit.subtask) {
-        taskItems.push({
-          id: unit.subtask.id,
-          kind: 'subtask',
-          parentTaskId: unit.task.id,
-          date,
-          title: unit.subtask.title,
-          subtitle: `Thuộc: ${unit.task.title} · ${folderName}`,
-          isOverdue: unit.isOverdue,
-          isDone: unit.isDone,
-          priority: unit.task.priority,
-        });
-      } else {
-        taskItems.push({
-          id: unit.task.id,
-          kind: 'task',
-          date,
-          title: unit.task.title,
-          subtitle: `${folderName} · ${PRIORITY_LABEL[unit.task.priority]}`,
-          isOverdue: unit.isOverdue,
-          isDone: unit.isDone,
-          priority: unit.task.priority,
-        });
-      }
-    }
-  }
+  const taskItems: AgendaItem[] = buildCalendarTaskEntries(
+    tasks,
+    subtasksByTaskId,
+    today,
+  )
+    .filter((entry) => matchesDate(entry.date))
+    .map((entry) => toTaskAgendaItem(entry, folderNameOf(entry.unit.task)));
 
   const getCategoryRank = (item: AgendaItem): number => {
     if (item.kind === 'event') {

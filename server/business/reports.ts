@@ -29,6 +29,7 @@ import type {
   ReportCompletedTaskDto,
   ReportEventItemDto,
   ReportFolderTypeFilter,
+  ReportLateConfirmedResultDto,
   ReportOverdueLeafDto,
   ReportPeriodCountsDto,
   ReportPeriodDto,
@@ -387,11 +388,18 @@ function latestPerEntity(rows: JournalRow[]): Map<string, JournalRow> {
   return map;
 }
 
+/**
+ * F08 R17: the completion DATE is the actual date (journal effective_date); the exact
+ * confirmation instant (completed_at_ts) is only a fallback for rows without one.
+ */
 function completionDateOf(row: JournalRow): string | null {
+  if (row.effective_date !== null) {
+    return row.effective_date;
+  }
   if (row.completed_at_ts !== null) {
     return vnDateOf(row.completed_at_ts);
   }
-  return row.effective_date;
+  return null;
 }
 
 function isCompletionRow(row: JournalRow): boolean {
@@ -491,6 +499,7 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
   const completedSubtasks: ReportCompletedSubtaskDto[] = [];
   const eventItems: ReportEventItemDto[] = [];
   const lateConfirmed: ReportEventItemDto[] = [];
+  const lateConfirmedResults: ReportLateConfirmedResultDto[] = [];
   let scheduledCount = 0;
   let cancelledCount = 0;
   let completedEventsCount = 0;
@@ -513,15 +522,57 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
     folderType: row.folder_type_snapshot,
   });
 
+  // F08 R17.7: completed tasks/subtasks are placed by their ACTUAL completion date.
+  const resultInRange = (date: string | null): boolean => {
+    if (date === null) {
+      return false;
+    }
+    return isBusinessMode ? businessYearOf(date) === businessYear : inRange(date);
+  };
+  const noteLateResult = (
+    row: JournalRow,
+    kind: 'task' | 'subtask',
+    place: Placement,
+    date: string | null,
+  ): void => {
+    if (
+      isBusinessMode ||
+      row.completed_at_ts === null ||
+      date === null ||
+      date >= (fromDate as string) ||
+      !inRange(vnDateOf(row.completed_at_ts))
+    ) {
+      return;
+    }
+    lateConfirmedResults.push({
+      kind,
+      id: row.entity_id,
+      title: row.title_snapshot,
+      folderName: place.folderNm,
+      rootFolderName: place.rootName,
+      businessYear: row.business_year as number,
+      resultYear: businessYearOf(date),
+      completedAt: date,
+      confirmedAt: row.completed_at_ts,
+    });
+  };
+
   for (const row of snaps.values()) {
-    if (row.entity_type === 'folder' || !yearOk(row) || !passesFolderFilter(row)) {
+    if (row.entity_type === 'folder' || !passesFolderFilter(row)) {
+      continue;
+    }
+    const isResultRow =
+      (row.entity_type === 'task' || row.entity_type === 'subtask') &&
+      row.next_status === 'done';
+    if (!isResultRow && !yearOk(row)) {
       continue;
     }
     const place = placementOf(row);
 
     if (row.entity_type === 'task' && row.next_status === 'done') {
       const date = completionDateOf(row);
-      if (!inRange(date)) {
+      if (!resultInRange(date)) {
+        noteLateResult(row, 'task', place, date);
         continue;
       }
       completedTasks.push({
@@ -530,6 +581,7 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
         folderName: place.folderNm,
         rootFolderName: place.rootName,
         businessYear: row.business_year as number,
+        resultYear: businessYearOf(date as string),
         completedAt: date as string,
         completedAtTs: row.completed_at_ts,
         isRecompletion: hasEarlierCompletion(row),
@@ -547,7 +599,8 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
         continue;
       }
       const date = completionDateOf(row);
-      if (!inRange(date)) {
+      if (!resultInRange(date)) {
+        noteLateResult(row, 'subtask', place, date);
         continue;
       }
       completedSubtasks.push({
@@ -558,6 +611,7 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
         folderName: place.folderNm,
         rootFolderName: place.rootName,
         businessYear: row.business_year as number,
+        resultYear: businessYearOf(date as string),
         completedAt: date as string,
         completedAtTs: row.completed_at_ts,
         isRecompletion: hasEarlierCompletion(row),
@@ -611,6 +665,9 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
   );
   eventItems.sort(
     (a, b) => a.eventDate.localeCompare(b.eventDate) || a.title.localeCompare(b.title, 'vi'),
+  );
+  lateConfirmedResults.sort(
+    (a, b) => a.completedAt.localeCompare(b.completedAt) || a.title.localeCompare(b.title, 'vi'),
   );
   lateConfirmed.sort(
     (a, b) => a.eventDate.localeCompare(b.eventDate) || a.title.localeCompare(b.title, 'vi'),
@@ -767,6 +824,7 @@ export function computePeriodicReport(input: ReportComputeInput): PeriodicReport
         completedSubtasks,
         events: eventItems,
         lateConfirmedEvents: lateKnown ? lateConfirmed : [],
+        lateConfirmedResults: lateKnown ? lateConfirmedResults : [],
       },
     },
     activeWorkSnapshot: {

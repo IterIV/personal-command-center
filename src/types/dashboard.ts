@@ -24,6 +24,12 @@ export type TaskSortOption = 'priority' | 'dueDate';
 
 export type AgendaScope = 'selected_day' | 'full_week';
 
+/** F08 R18: four mutually exclusive weekly-calendar display categories. */
+export type CalendarCategory = 'event' | 'pending' | 'done' | 'overdue';
+
+/** F08 R17.6 */
+export type CompletionTiming = 'early' | 'on_time' | 'late' | 'no_deadline';
+
 export interface FolderOpenItemsBreakdown {
   openChildThematicFoldersCount: number;
   openTasksCount: number;
@@ -92,9 +98,13 @@ export interface TaskSubtask {
   id: string;
   taskId: string;
   title: string;
-  dueDate: IsoDateString;
+  /** F08 R17.5: optional deadline. */
+  dueDate: IsoDateString | null;
   status: SubtaskStatus;
+  /** Server confirmation timestamp (ISO instant). */
   completedAt: string | null;
+  /** F08 R17: actual completion date (YYYY-MM-DD); null for open/cancelled or legacy rows. */
+  completedOn: IsoDateString | null;
   cancelledAt: string | null;
   position: number;
   notes: string;
@@ -104,15 +114,17 @@ export interface TaskSubtask {
 
 export interface CreateSubtaskInput {
   title: string;
-  dueDate: IsoDateString;
+  dueDate: IsoDateString | null;
   notes: string;
   position?: number;
 }
 
 export interface UpdateSubtaskInput {
   title?: string;
-  dueDate?: IsoDateString;
+  dueDate?: IsoDateString | null;
   status?: SubtaskStatus;
+  /** F08 R17.2: optional actual completion date (<= today) when status becomes 'done'. */
+  completedOn?: IsoDateString;
   position?: number;
   notes?: string;
 }
@@ -150,6 +162,8 @@ export interface UpdateTaskInput {
   folderId: string | null;
   businessYear: number;
   notes: string;
+  /** F08 R17.2: optional actual completion date when status becomes 'done'. */
+  completedOn?: IsoDateString;
 }
 
 export interface FolderSelectOption {
@@ -259,7 +273,13 @@ export interface CalendarDaySummary {
   isToday: boolean;
   isSelected: boolean;
   taskCount: number;
+  /** F08 R18: red — open, overdue, shown on the ORIGINAL due date. */
   overdueTaskCount: number;
+  /** F08 R18: orange — open, not overdue, by due date. */
+  pendingTaskCount: number;
+  /** F08 R18: green — done, by ACTUAL completion date. */
+  completedTaskCount: number;
+  /** F08 R18: blue — events by event date. */
   eventCount: number;
   totalCount: number;
 }
@@ -279,4 +299,16 @@ export interface AgendaItem {
   isParentOverdueSafeguard?: boolean;
   priority?: TaskPriority;
   eventStatus?: EventStatus;
+  /** F08 R18: exclusive display category (event/pending/done/overdue). */
+  category?: CalendarCategory;
+  /** Original deadline (tasks/subtasks), used for the overdue label and timing. */
+  dueDate?: IsoDateString | null;
+}
+
+/** F08 R18: one dated, categorised leaf unit of the weekly calendar. */
+export interface CalendarTaskEntry {
+  /** Placement date: due date (pending/overdue) or actual completion date (done). */
+  date: IsoDateString;
+  category: Exclude<CalendarCategory, 'event'>;
+  unit: TaskDisplayUnit;
 }

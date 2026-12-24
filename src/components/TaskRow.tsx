@@ -97,7 +97,7 @@ export function TaskRow({
               : `Đánh dấu hoàn thành: ${task.title}`
         }
         aria-pressed={isDone}
-        className={`w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg ${isToggling ? 'opacity-100' : 'disabled:opacity-55'} disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600`}
+        className={`w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg ${isToggling ? 'opacity-100' : 'disabled:opacity-55'} disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600`}
       >
         {isToggling ? (
           <PendingSpinner />
@@ -207,7 +207,7 @@ export function SubtaskRow({
           isDone ? `Mở lại việc con: ${subtask.title}` : `Hoàn thành việc con: ${subtask.title}`
         }
         aria-pressed={isDone}
-        className={`w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg ${isUpdating ? 'opacity-100' : 'disabled:opacity-55'} disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600`}
+        className={`w-11 h-11 -ml-2 flex items-center justify-center shrink-0 rounded-lg ${isUpdating ? 'opacity-100' : 'disabled:opacity-55'} disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-600`}
       >
         {isUpdating ? (
           <PendingSpinner />

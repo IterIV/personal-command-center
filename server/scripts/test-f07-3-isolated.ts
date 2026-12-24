@@ -30,6 +30,7 @@ const MIGRATIONS = [
   'supabase/migrations/202612190004_f06_2_auth_runtime_grants.sql',
   'supabase/migrations/202612190005_f06_4_event_status_and_folder.sql',
   'supabase/migrations/202612200006_f07_1_folder_task_hierarchy_and_lifecycle.sql',
+  'supabase/migrations/202612220007_f08_completion_date_and_optional_subtask_due.sql',
 ];
 
 function parseLocalAdminUrl(rawUrl: string | undefined): URL {
@@ -223,13 +224,14 @@ async function main(): Promise<void> {
     assert.equal(taskRes.status, 201, JSON.stringify(taskRes.json));
     const taskId = taskRes.json!.data.id as string;
 
-    // R10: due_date mandatory on subtask
-    const noDue = await post(`/api/tasks/${taskId}/subtasks`, {
-      title: 'Thiếu hạn',
+    // F08 R17.5 (supersedes R10): subtask due_date is OPTIONAL; a malformed date is still rejected.
+    const badDue = await post(`/api/tasks/${taskId}/subtasks`, {
+      title: 'Hạn sai định dạng',
+      dueDate: '22/12/2026',
       clientRequestId: crypto.randomUUID(),
     });
-    assert.equal(noDue.status, 400, 'R10 subtask without dueDate must be rejected');
-    checks['R10_SUBTASK_DUE_DATE_REQUIRED_API'] = 'PASS';
+    assert.equal(badDue.status, 400, 'malformed dueDate must be rejected');
+    checks['F08_R17_5_SUBTASK_BAD_DUE_DATE_REJECTED_API'] = 'PASS';
 
     // Create s1, s2
     const s1Res = await post(`/api/tasks/${taskId}/subtasks`, {
@@ -601,8 +603,8 @@ async function main(): Promise<void> {
       await bad({ status: 'bogus' }, 'invalid status');
       await bad({ status: null }, 'null status');
       await bad({ status: 'done', taskId: crypto.randomUUID() }, 'immutable task_id / unknown field');
-      await bad({ dueDate: null }, 'R10 null dueDate');
-      await bad({ dueDate: '' }, 'R10 empty dueDate');
+      // F08 R17.5: `dueDate: null` is now valid (optional deadline); an empty string stays invalid.
+      await bad({ dueDate: '' }, 'empty dueDate string');
       const missing = await patch(`/api/subtasks/${crypto.randomUUID()}`, { status: 'done' });
       assert.equal(missing.status, 404);
       const okRes = await patch(`/api/subtasks/${a}`, { status: 'done' });

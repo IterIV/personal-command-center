@@ -83,8 +83,11 @@ export interface ReportCompletedTaskDto {
   title: string;
   folderName: string | null;
   rootFolderName: string | null;
+  /** Assigned business year (preserved; never reclassified). */
   businessYear: number;
-  /** Completion calendar date (Asia/Ho_Chi_Minh). */
+  /** F08 R17.7: business year of the ACTUAL completion date. */
+  resultYear: number;
+  /** Actual completion calendar date (Asia/Ho_Chi_Minh, F08 R17). */
   completedAt: IsoDateString;
   /** Exact completion instant, null for legacy DATE-only records (R05). */
   completedAtTs: string | null;
@@ -100,9 +103,25 @@ export interface ReportCompletedSubtaskDto {
   folderName: string | null;
   rootFolderName: string | null;
   businessYear: number;
+  resultYear: number;
   completedAt: IsoDateString;
   completedAtTs: string | null;
   isRecompletion: boolean;
+}
+
+/** F08 R17.8: result whose actual completion date precedes the period but was confirmed inside it. */
+export interface ReportLateConfirmedResultDto {
+  kind: 'task' | 'subtask';
+  id: string;
+  title: string;
+  folderName: string | null;
+  rootFolderName: string | null;
+  businessYear: number;
+  resultYear: number;
+  /** Actual completion date (before the period start). */
+  completedAt: IsoDateString;
+  /** Server confirmation instant (inside the period). */
+  confirmedAt: string;
 }
 
 export interface ReportEventItemDto {
@@ -169,6 +188,7 @@ export interface PeriodicReportDto {
       completedSubtasks: ReportCompletedSubtaskDto[];
       events: ReportEventItemDto[];
       lateConfirmedEvents: ReportEventItemDto[];
+      lateConfirmedResults: ReportLateConfirmedResultDto[];
     };
   };
   activeWorkSnapshot: {
