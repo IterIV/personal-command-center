@@ -886,6 +886,8 @@ export function DashboardPage({
           <ReportPanel
             today={today}
             folderOptions={reportFolderOptions}
+            tasks={allUnfilteredTasks}
+            subtasks={allSubtasks}
             refreshToken={reportRefreshToken}
             onSessionExpired={onSessionExpired}
           />

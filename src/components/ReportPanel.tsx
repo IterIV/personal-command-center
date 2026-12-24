@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   CalendarCheck,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
@@ -24,8 +25,15 @@ import type {
   ReportPeriodType,
   ReportQueryParams,
 } from '../types/report';
-import { EVENT_STATUS_LABEL } from '../selectors/dashboardSelectors';
-import { addDays, formatCreatedAtVietnam, getWeekStartMonday } from '../utils/dateUtils';
+import type { IsoDateString, Task, TaskSubtask } from '../types/dashboard';
+import { EVENT_STATUS_LABEL, getSubtaskCompletionDate } from '../selectors/dashboardSelectors';
+import { classifyCompletionTiming, describeCompletionTiming } from '../utils/completionTiming';
+import {
+  addDays,
+  formatCreatedAtVietnam,
+  getTodayIsoInVietnam,
+  getWeekStartMonday,
+} from '../utils/dateUtils';
 import {
   businessYearOf,
   formatBusinessYearLabel,
@@ -40,6 +48,9 @@ const MAX_CUSTOM_RANGE_DAYS = 1827;
 interface ReportPanelProps {
   today: string;
   folderOptions: Array<{ id: string; label: string }>;
+  /** Current dataset, only used to look up deadlines of completed items. */
+  tasks: Task[];
+  subtasks: TaskSubtask[];
   /** Changes whenever the dashboard dataset is refreshed so the report re-reads the server. */
   refreshToken: number;
   onSessionExpired?: () => void;
@@ -73,6 +84,8 @@ const BTN_FOCUS =
 export function ReportPanel({
   today,
   folderOptions,
+  tasks,
+  subtasks,
   refreshToken,
   onSessionExpired,
 }: ReportPanelProps) {
@@ -401,7 +414,8 @@ export function ReportPanel({
           data-testid="report-caption"
           className="px-1 text-[13px] font-semibold text-slate-700 tabular-nums"
         >
-          {report?.period.label} · {caption}
+          {showsNavigator ? '' : `${report?.period.label} · `}
+          {caption}
         </p>
       )}
 
@@ -435,7 +449,7 @@ export function ReportPanel({
         </div>
       )}
 
-      {status === 'ready' && report !== null && <ReportBody report={report} />}
+      {status === 'ready' && report !== null && <ReportBody report={report} tasks={tasks} subtasks={subtasks} />}
     </section>
   );
 }
@@ -444,13 +458,17 @@ export function ReportPanel({
 // Body — three separated blocks (R06)
 // ---------------------------------------------------------------------------
 
-function ReportBody({ report }: { report: PeriodicReportDto }) {
+function ReportBody({
+  report,
+  tasks,
+  subtasks,
+}: {
+  report: PeriodicReportDto;
+  tasks: Task[];
+  subtasks: TaskSubtask[];
+}) {
   const { summary, byFolder, unassigned, details } = report.periodResults;
   const noHistory = 'Chưa có lịch sử';
-  const unassignedTotal =
-    unassigned.counts.completedTasksCount +
-    unassigned.counts.completedSubtasksCount +
-    unassigned.counts.completedEventsCount;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-3.5 items-start">
@@ -483,92 +501,19 @@ function ReportBody({ report }: { report: PeriodicReportDto }) {
         )}
 
         <div className="grid grid-cols-3 gap-2.5">
-          <Stat icon={<CheckSquare className="w-4 h-4" />} label="Công việc" value={summary.completedTasksCount} testId="report-stat-tasks" />
-          <Stat icon={<ListChecks className="w-4 h-4" />} label="Việc con" value={summary.completedSubtasksCount} testId="report-stat-subtasks" />
-          <Stat icon={<CalendarCheck className="w-4 h-4" />} label="Sự kiện đã diễn ra" value={summary.completedEventsCount} testId="report-stat-events" />
+          <Stat icon={<CheckSquare className="w-4 h-4" />} label="Công việc" value={summary.completedTasksCount} tone="done" testId="report-stat-tasks" />
+          <Stat icon={<ListChecks className="w-4 h-4" />} label="Việc con" value={summary.completedSubtasksCount} tone="done" testId="report-stat-subtasks" />
+          <Stat icon={<CalendarCheck className="w-4 h-4" />} label="Sự kiện đã diễn ra" value={summary.completedEventsCount} tone="event" testId="report-stat-events" />
         </div>
-        <dl className="grid grid-cols-3 gap-2.5 text-[12.5px]">
+        <dl className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 px-1 text-[12.5px]">
           <MiniStat label="Sự kiện lên lịch" value={summary.scheduledEventsInPeriodCount} fallback={noHistory} testId="report-mini-scheduled" />
           <MiniStat label="Sự kiện đã hủy" value={summary.cancelledEventsInPeriodCount} fallback={noHistory} testId="report-mini-cancelled" />
           <MiniStat label="Xác nhận muộn" value={summary.lateConfirmedEventsCount} fallback={noHistory} testId="report-mini-late" />
         </dl>
 
-        <div>
-          <h3 className="text-[13.5px] font-semibold text-slate-900">Theo hồ sơ</h3>
-          {byFolder.length === 0 && unassignedTotal === 0 ? (
-            <p className="mt-1.5 text-[13px] text-slate-500">Không có kết quả nào trong kỳ này.</p>
-          ) : (
-            <ul className="mt-1.5 flex flex-col gap-1.5" data-testid="report-folder-tree">
-              {byFolder.map((node) => (
-                <li key={node.folderId ?? 'root'} className="rounded-xl border border-slate-200/85 px-3 py-2">
-                  <FolderRowLine name={node.folderName} counts={node.totalCounts} typeLabel={node.folderType} />
-                  {node.children.length > 0 && (
-                    <ul className="mt-1 ml-3 pl-2.5 border-l border-slate-200 flex flex-col gap-0.5">
-                      {node.children.map((child) => (
-                        <li key={child.folderId ?? child.folderName}>
-                          <FolderRowLine name={child.folderName} counts={child.counts} typeLabel={child.folderType} small />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-              {unassignedTotal > 0 && (
-                <li className="rounded-xl border border-dashed border-slate-300 px-3 py-2">
-                  <FolderRowLine name={(unassigned as FolderPeriodResultBucketDto).folderName} counts={unassigned.counts} typeLabel={null} />
-                </li>
-              )}
-            </ul>
-          )}
-        </div>
+        <FolderResultTable byFolder={byFolder} unassigned={unassigned} total={summary} />
 
-        <Disclosure title="Công việc hoàn thành" count={details.completedTasks.length} testId="report-details-tasks">
-          {details.completedTasks.map((t) => (
-            <li key={t.id} className="py-2 flex flex-col gap-0.5">
-              <span className="text-[13.5px] font-medium text-slate-900 break-words">{t.title}</span>
-              <span className="text-[12px] text-slate-500 tabular-nums">
-                {t.rootFolderName !== null ? `${t.rootFolderName}${t.folderName && t.folderName !== t.rootFolderName ? ` › ${t.folderName}` : ''}` : 'Không gắn hồ sơ'}
-                {' · Hoàn thành '}
-                {formatDmy(t.completedAt)}
-                {t.completedAtTs !== null ? ` · xác nhận ${formatCreatedAtVietnam(t.completedAtTs)}` : ''}
-              </span>
-              <span className="flex flex-wrap gap-1.5">
-                {t.businessYear !== t.resultYear && (
-                  <Badge tone="blue">{`Năm gán ${t.businessYear} · kết quả ${t.resultYear}`}</Badge>
-                )}
-                {t.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
-                {t.isLegacyRecord && <Badge tone="amber">Dữ liệu cũ · không có giờ</Badge>}
-              </span>
-            </li>
-          ))}
-        </Disclosure>
-        <Disclosure title="Việc con hoàn thành" count={details.completedSubtasks.length} testId="report-details-subtasks">
-          {details.completedSubtasks.map((s) => (
-            <li key={s.id} className="py-2 flex flex-col gap-0.5">
-              <span className="text-[13.5px] font-medium text-slate-900 break-words">{s.title}</span>
-              <span className="text-[12px] text-slate-500 tabular-nums">
-                {s.parentTitleSnapshot ?? 'Công việc lớn'}
-                {s.rootFolderName !== null ? ` · ${s.rootFolderName}` : ''}
-                {' · Hoàn thành '}
-                {formatDmy(s.completedAt)}
-                {s.completedAtTs !== null ? ` · xác nhận ${formatCreatedAtVietnam(s.completedAtTs)}` : ''}
-              </span>
-              {(s.isRecompletion || s.businessYear !== s.resultYear) && (
-                <span className="flex flex-wrap gap-1.5">
-                  {s.businessYear !== s.resultYear && (
-                    <Badge tone="blue">{`Năm gán ${s.businessYear} · kết quả ${s.resultYear}`}</Badge>
-                  )}
-                  {s.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
-                </span>
-              )}
-            </li>
-          ))}
-        </Disclosure>
-        <Disclosure title="Sự kiện trong kỳ" count={details.events.length} testId="report-details-events">
-          {details.events.map((e) => (
-            <EventLine key={e.id} item={e} />
-          ))}
-        </Disclosure>
+        <ResultTabs details={details} tasks={tasks} subtasks={subtasks} />
         {(details.lateConfirmedResults ?? []).length > 0 && (
           <Disclosure
             title="Việc xác nhận muộn (hoàn thành trước kỳ)"
@@ -683,16 +628,18 @@ function Stat({
   icon: React.ReactNode;
   label: string;
   value: number;
-  tone?: 'default' | 'danger';
+  tone?: 'default' | 'danger' | 'done' | 'event';
   testId: string;
 }) {
+  const color = { default: 'text-slate-900', danger: 'text-red-700', done: 'text-emerald-700', event: 'text-[#2563EB]' }[tone];
+  const isPeriodKpi = tone === 'done' || tone === 'event';
   return (
     <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2.5 min-w-0">
       <p className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${tone === 'danger' ? 'text-red-700' : 'text-slate-600'}`}>
-        <span aria-hidden="true">{icon}</span>
+        <span aria-hidden="true" className={isPeriodKpi ? color : undefined}>{icon}</span>
         <span>{label}</span>
       </p>
-      <p data-testid={testId} className={`mt-1 text-[24px] leading-none font-bold tabular-nums ${tone === 'danger' ? 'text-red-700' : 'text-slate-900'}`}>
+      <p data-testid={testId} className={`mt-1 leading-none font-bold tabular-nums ${isPeriodKpi ? 'text-[32px]' : 'text-[24px]'} ${isPeriodKpi && value === 0 ? 'text-slate-700' : color}`}>
         {value}
       </p>
     </div>
@@ -711,9 +658,9 @@ function MiniStat({
   testId: string;
 }) {
   return (
-    <div className="min-w-0">
+    <div className="inline-flex items-baseline gap-1.5">
       <dt className="text-slate-500">{label}</dt>
-      <dd data-testid={testId} className={`mt-0.5 font-semibold tabular-nums ${value === null ? 'text-slate-500 italic font-medium' : 'text-slate-900'}`}>
+      <dd data-testid={testId} className={`tabular-nums ${value === null ? 'text-slate-500 font-medium' : 'text-slate-900 font-semibold'}`}>
         {value === null ? fallback : value}
       </dd>
     </div>
@@ -732,31 +679,349 @@ function Badge({ tone, children }: { tone: 'blue' | 'amber'; children: React.Rea
   );
 }
 
-function FolderRowLine({
-  name,
-  counts,
-  typeLabel,
-  small = false,
+const COUNT_KEYS = ['completedTasksCount', 'completedSubtasksCount', 'completedEventsCount'] as const;
+
+function sumCounts(c: ReportPeriodCountsDto): number {
+  return c.completedTasksCount + c.completedSubtasksCount + c.completedEventsCount;
+}
+
+/** Folders with more results first, then by name. */
+function byResults(
+  a: { folderName: string; counts: ReportPeriodCountsDto },
+  b: { folderName: string; counts: ReportPeriodCountsDto },
+): number {
+  return sumCounts(b.counts) - sumCounts(a.counts) || a.folderName.localeCompare(b.folderName, 'vi');
+}
+
+function CountCells({ counts, strong = false }: { counts: ReportPeriodCountsDto; strong?: boolean }) {
+  return (
+    <>
+      {COUNT_KEYS.map((key) => (
+        <td
+          key={key}
+          className={`px-2 py-1.5 text-right tabular-nums ${
+            counts[key] === 0 ? 'font-normal text-slate-500' : strong ? 'font-semibold text-slate-900' : 'text-slate-900'
+          }`}
+        >
+          {counts[key]}
+        </td>
+      ))}
+    </>
+  );
+}
+
+function FolderResultTable({
+  byFolder,
+  unassigned,
+  total,
 }: {
-  name: string;
-  counts: ReportPeriodCountsDto;
-  typeLabel: 'recurring' | 'thematic' | null;
-  small?: boolean;
+  byFolder: PeriodicReportDto['periodResults']['byFolder'];
+  unassigned: FolderPeriodResultBucketDto;
+  total: ReportPeriodCountsDto;
+}) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const roots = byFolder
+    .map((node) => ({ node, folderName: node.folderName, counts: node.totalCounts }))
+    .sort(byResults);
+  const expandable = byFolder.filter((n) => n.children.length > 0).map((n) => n.folderId as string);
+  const allCollapsed = expandable.length > 0 && expandable.every((id) => collapsed.has(id));
+  const toggle = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 min-h-[44px]">
+        <h3 className="text-[13.5px] font-semibold text-slate-900">Theo hồ sơ</h3>
+        {expandable.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setCollapsed(new Set(allCollapsed ? [] : expandable))}
+            className={`min-h-[44px] px-2.5 rounded-lg text-[12.5px] font-semibold text-[#2563EB] hover:bg-blue-50 ${BTN_FOCUS}`}
+          >
+            {allCollapsed ? 'Mở tất cả' : 'Thu gọn tất cả'}
+          </button>
+        )}
+      </div>
+      {byFolder.length === 0 && sumCounts(unassigned.counts) === 0 ? (
+        <p className="text-[13px] text-slate-500">Không có kết quả nào trong kỳ này.</p>
+      ) : (
+        <table className="w-full table-fixed text-[13px]" data-testid="report-folder-tree">
+          <thead>
+            <tr className="border-b border-slate-200 text-[12px] text-slate-600">
+              <th scope="col" className="py-1.5 text-left font-medium">Hồ sơ</th>
+              <th scope="col" className="w-[76px] px-2 py-1.5 text-right font-medium">Công việc</th>
+              <th scope="col" className="w-[68px] px-2 py-1.5 text-right font-medium">Việc con</th>
+              <th scope="col" className="w-[68px] px-2 py-1.5 text-right font-medium">Sự kiện</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {roots.map(({ node }) => {
+              const id = node.folderId as string;
+              const hasChildren = node.children.length > 0;
+              const open = hasChildren && !collapsed.has(id);
+              const name = (
+                <span className="min-w-0 break-words">
+                  <span className="font-semibold text-slate-900">{node.folderName}</span>
+                  {node.folderType !== null && (
+                    <span className="ml-1.5 text-[11px] font-medium text-slate-500">
+                      {node.folderType === 'recurring' ? 'Thường xuyên' : 'Chuyên đề'}
+                    </span>
+                  )}
+                </span>
+              );
+              return (
+                <Fragment key={id}>
+                  <tr>
+                    <th scope="row" className="text-left font-normal">
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          onClick={() => toggle(id)}
+                          className={`w-full min-h-[44px] flex items-center gap-1.5 text-left rounded-lg ${BTN_FOCUS}`}
+                        >
+                          {open ? (
+                            <ChevronDown className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
+                          )}
+                          {name}
+                        </button>
+                      ) : (
+                        <span className="flex py-1.5 pl-[22px]">{name}</span>
+                      )}
+                    </th>
+                    <CountCells counts={node.totalCounts} strong />
+                  </tr>
+                  {open && sumCounts(node.counts) > 0 && (
+                    <tr>
+                      <th scope="row" className="py-1.5 pl-[38px] text-left font-normal text-slate-600">
+                        Trực tiếp tại hồ sơ
+                      </th>
+                      <CountCells counts={node.counts} />
+                    </tr>
+                  )}
+                  {open &&
+                    [...node.children].sort(byResults).map((child) => (
+                      <tr key={child.folderId ?? child.folderName}>
+                        <th scope="row" className="py-1.5 pl-[38px] text-left font-normal text-slate-700 break-words">
+                          {child.folderName}
+                        </th>
+                        <CountCells counts={child.counts} />
+                      </tr>
+                    ))}
+                </Fragment>
+              );
+            })}
+            {sumCounts(unassigned.counts) > 0 && (
+              <tr>
+                <th scope="row" className="py-1.5 pl-[22px] text-left font-normal text-slate-600">
+                  {unassigned.folderName}
+                </th>
+                <CountCells counts={unassigned.counts} />
+              </tr>
+            )}
+          </tbody>
+          <tfoot data-testid="report-folder-total">
+            <tr className="border-t-2 border-slate-300">
+              <th scope="row" className="py-1.5 pl-[22px] text-left font-semibold text-slate-900">Tổng cộng</th>
+              <CountCells counts={total} strong />
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </div>
+  );
+}
+
+type ResultTab = 'tasks' | 'subtasks' | 'events';
+
+function folderPath(root: string | null, folder: string | null): string {
+  if (root === null) return 'Không gắn hồ sơ';
+  return folder !== null && folder !== root ? `${root} › ${folder}` : root;
+}
+
+/** Confirmation instant, shown only when it falls on another day than the completion itself. */
+function lateConfirmationNote(confirmedAt: string | null, date: IsoDateString): string {
+  return confirmedAt !== null && getTodayIsoInVietnam(new Date(confirmedAt)) !== date
+    ? ` · xác nhận ${formatCreatedAtVietnam(confirmedAt)}`
+    : '';
+}
+
+function DoneRow({
+  title,
+  meta,
+  timing,
+  children,
+}: {
+  title: string;
+  meta: string;
+  timing?: { late: boolean; label: string };
+  children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 min-w-0">
-      <span className={`inline-flex items-center gap-1.5 min-w-0 ${small ? 'text-[12.5px]' : 'text-[13.5px] font-semibold'} text-slate-900`}>
-        <FolderClosed className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-        <span className="break-words min-w-0">{name}</span>
-        {typeLabel !== null && !small && (
-          <span className="text-[11px] font-medium text-slate-500">
-            {typeLabel === 'recurring' ? 'Thường xuyên' : 'Chuyên đề'}
-          </span>
+    <li className="py-2 flex items-start gap-2">
+      <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+        <span className="text-[13.5px] font-medium text-slate-900 break-words">{title}</span>
+        <span className="text-[12px] text-slate-500 tabular-nums">{meta}</span>
+        {children}
+      </div>
+      {timing !== undefined && (
+        <span
+          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap ${
+            timing.late ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          {timing.label}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** `due === undefined` means the deadline at completion time is unknown. */
+function deadline(due: IsoDateString | null | undefined, completedOn: IsoDateString) {
+  if (due === undefined) return { text: 'Hạn — · ', timing: undefined };
+  return {
+    text: due === null ? '' : `Hạn ${formatDmy(due)} · `,
+    timing: {
+      late: classifyCompletionTiming(due, completedOn) === 'late',
+      label: describeCompletionTiming(due, completedOn),
+    },
+  };
+}
+
+function ResultTabs({
+  details,
+  tasks,
+  subtasks,
+}: {
+  details: PeriodicReportDto['periodResults']['details'];
+  tasks: Task[];
+  subtasks: TaskSubtask[];
+}) {
+  const [tab, setTab] = useState<ResultTab>('tasks');
+  const doneEvents = details.events.filter((e) => e.status === 'completed');
+  const otherEvents = details.events.filter((e) => e.status !== 'completed');
+  const tabs: Array<{ key: ResultTab; label: string; count: number }> = [
+    { key: 'tasks', label: 'Công việc', count: details.completedTasks.length },
+    { key: 'subtasks', label: 'Việc con', count: details.completedSubtasks.length },
+    { key: 'events', label: 'Sự kiện', count: doneEvents.length },
+  ];
+  // The report API carries no deadline: only trust the current one while the item is
+  // still done on the same date, so a reopened item never rewrites an old period.
+  const taskDue = new Map(tasks.filter((t) => t.status === 'done').map((t) => [`${t.id}:${t.completedAt}`, t.dueDate]));
+  const subtaskDue = new Map(subtasks.filter((s) => s.status === 'done').map((s) => [`${s.id}:${getSubtaskCompletionDate(s)}`, s.dueDate]));
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const index = tabs.findIndex((t) => t.key === tab);
+    const next = tabs[(index + step + tabs.length) % tabs.length].key;
+    setTab(next);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#report-tab-${next}`)?.focus();
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div role="tablist" aria-label="Chi tiết kết quả" onKeyDown={onKeyDown} className="grid grid-cols-3 rounded-xl bg-slate-100 p-1 gap-1">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            id={`report-tab-${t.key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            aria-controls="report-result-panel"
+            tabIndex={tab === t.key ? 0 : -1}
+            data-testid={`report-details-${t.key}`}
+            onClick={() => setTab(t.key)}
+            className={`min-h-[44px] px-2 rounded-lg text-[13px] font-semibold tabular-nums transition-colors ${BTN_FOCUS} ${
+              tab === t.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.label} ({t.count})
+          </button>
+        ))}
+      </div>
+      <div id="report-result-panel" role="tabpanel" aria-labelledby={`report-tab-${tab}`} className="px-1">
+        {tabs.find((t) => t.key === tab)?.count === 0 ? (
+          <p className="py-2 text-[13px] text-slate-500">Không có mục nào.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {tab === 'tasks' &&
+              details.completedTasks.map((t) => {
+                const due = deadline(taskDue.get(`${t.id}:${t.completedAt}`), t.completedAt);
+                return (
+                  <DoneRow
+                    key={t.id}
+                    title={t.title}
+                    timing={due.timing}
+                    meta={`${folderPath(t.rootFolderName, t.folderName)} · ${due.text}Xong ${formatDmy(t.completedAt)}${lateConfirmationNote(t.completedAtTs, t.completedAt)}`}
+                  >
+                    {(t.isRecompletion || t.isLegacyRecord || t.businessYear !== t.resultYear) && (
+                      <span className="flex flex-wrap gap-1.5">
+                        {t.businessYear !== t.resultYear && (
+                          <Badge tone="blue">{`Năm gán ${t.businessYear} · kết quả ${t.resultYear}`}</Badge>
+                        )}
+                        {t.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
+                        {t.isLegacyRecord && <Badge tone="amber">Dữ liệu cũ · không có giờ</Badge>}
+                      </span>
+                    )}
+                  </DoneRow>
+                );
+              })}
+            {tab === 'subtasks' &&
+              details.completedSubtasks.map((s) => {
+                const due = deadline(subtaskDue.get(`${s.id}:${s.completedAt}`), s.completedAt);
+                return (
+                  <DoneRow
+                    key={s.id}
+                    title={s.title}
+                    timing={due.timing}
+                    meta={`${s.parentTitleSnapshot ?? 'Công việc lớn'} · ${folderPath(s.rootFolderName, s.folderName)} · ${due.text}Xong ${formatDmy(s.completedAt)}${lateConfirmationNote(s.completedAtTs, s.completedAt)}`}
+                  >
+                    {(s.isRecompletion || s.businessYear !== s.resultYear) && (
+                      <span className="flex flex-wrap gap-1.5">
+                        {s.businessYear !== s.resultYear && (
+                          <Badge tone="blue">{`Năm gán ${s.businessYear} · kết quả ${s.resultYear}`}</Badge>
+                        )}
+                        {s.isRecompletion && <Badge tone="blue">Hoàn thành lại</Badge>}
+                      </span>
+                    )}
+                  </DoneRow>
+                );
+              })}
+            {tab === 'events' &&
+              doneEvents.map((e) => (
+                <DoneRow
+                  key={e.id}
+                  title={e.title}
+                  meta={`${folderPath(e.rootFolderName, e.folderName)} · Diễn ra ${formatDmy(e.eventDate)}${lateConfirmationNote(e.confirmedAt, e.eventDate)}`}
+                >
+                  {e.isLegacyRecord && (
+                    <span className="flex">
+                      <Badge tone="amber">Dữ liệu cũ · không có mốc xác nhận</Badge>
+                    </span>
+                  )}
+                </DoneRow>
+              ))}
+          </ul>
         )}
-      </span>
-      <span className="text-[12px] text-slate-600 tabular-nums whitespace-nowrap">
-        {counts.completedTasksCount} việc · {counts.completedSubtasksCount} việc con · {counts.completedEventsCount} sự kiện
-      </span>
+        {tab === 'events' && otherEvents.length > 0 && (
+          <Disclosure title="Sự kiện lên lịch và đã hủy" count={otherEvents.length} testId="report-details-other-events">
+            {otherEvents.map((e) => (
+              <EventLine key={e.id} item={e} />
+            ))}
+          </Disclosure>
+        )}
+      </div>
     </div>
   );
 }
