@@ -100,3 +100,5 @@
 - Trạng thái: **`READY FOR OWNER ACCEPTANCE`**, chưa commit/push/deploy; Supabase thật không bị chạm. Báo cáo: `docs/reports/F08_IMPLEMENTATION_REPORT.md`.
 - Bước tiếp theo (cổng Owner): duyệt addendum, thử iPad thật, quyết định áp `0007` rồi commit. Không còn tiến trình/DB/tệp tạm của agent.
 - **2026-12-24:** Owner phê duyệt và đã áp `0007` lên Supabase (transaction đơn, PG 17.12); xác minh bằng kết nối migration: cột/CHECK/trigger/grant đúng, runtime không có `DELETE`. Chưa có backup riêng trước khi áp (migration chỉ thêm cột, không xóa dữ liệu).
+
+- **F08-05 (2026-12-24) — `ACCEPTED`:** Owner đã thử Drawer công việc trên iPad thật, đạt. Commit `dce3aae` (đã push `preview/f07`; Preview Vercel `Ready`): chip trạng thái, bảng tóm tắt, form thêm việc con thu gọn, hạn việc con hiện một lần, Hủy công việc trong menu `Khác`, ngày `dd/MM/yyyy`. `lint`, `build` PASS; Chromium `1133×744` & `744×1133`: `0` cuộn ngang, `0` vùng chạm `<44px`. Không đổi DB/API/migration. Chưa chạy `lint:server` và các test cũ cho commit này. Production là lệnh riêng.
