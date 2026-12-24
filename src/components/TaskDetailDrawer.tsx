@@ -3,7 +3,7 @@ import { businessYearOf } from '../utils/businessCalendar';
 import { usePastBusinessYearGuard } from './PastBusinessYearGuard';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationEvent, FormEvent } from 'react';
-import { Ban, Calendar, FolderClosed, Lock, Pencil, RotateCcw, X } from 'lucide-react';
+import { Ban, Calendar, ChevronDown, Lock, MoreHorizontal, Pencil, RotateCcw, X } from 'lucide-react';
 import { PRIORITY_LABEL, STATUS_LABEL } from '../selectors/dashboardSelectors';
 import type {
   FolderSelectOption,
@@ -18,7 +18,7 @@ import type {
 } from '../types/dashboard';
 import {
   formatCreatedAtVietnam,
-  formatShortDayMonth,
+  formatFullDate,
   isValidIsoDateString,
 } from '../utils/dateUtils';
 import { TaskChecklist } from './TaskChecklist';
@@ -65,25 +65,6 @@ interface TaskDetailDrawerProps {
     completedOn?: string,
   ) => Promise<MutationResult>;
   onRestoreTask?: (taskId: string) => Promise<MutationResult>;
-}
-
-/** Completion time per R05: date + time when known (completed_at_ts), date only for legacy rows. */
-function formatCompletedAtLabel(task: Task): string {
-  if (task.completedAtTs === null || task.completedAtTs === undefined) {
-    const [year, month, day] = (task.completedAt ?? '').split('-');
-    return year && month && day ? `${day}/${month}/${year}` : '';
-  }
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date(task.completedAtTs));
-  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-  return `${pick('day')}/${pick('month')}/${pick('year')} · ${pick('hour')}:${pick('minute')}`;
 }
 
 type PendingDiscardAction = { type: 'close' } | { type: 'cancel_edit' };
@@ -448,6 +429,10 @@ export function TaskDetailDrawer({
       : 'Công việc đã hoàn thành. Mở lại công việc để thêm hoặc sửa việc con.';
 
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [showStatusPicker, setShowStatusPicker] = useState(false);
+  const [showMoreActions, setShowMoreActions] = useState(false);
+  const [showMoreInfo, setShowMoreInfo] = useState(false);
+  const canCancelTask = task.status !== 'done' && task.status !== 'cancelled';
   const completion = useCompletionDialog();
 
   /** F08 R17.2: completing (status -> done) first asks for the actual completion date. */
@@ -874,20 +859,7 @@ export function TaskDetailDrawer({
                 </div>
               )}
 
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${STATUS_BADGE_STYLE[task.status]}`}
-                  >
-                    {STATUS_LABEL[task.status]}
-                  </span>
-                  <span
-                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${PRIORITY_BADGE_STYLE[task.priority]}`}
-                  >
-                    Ưu tiên: {PRIORITY_LABEL[task.priority]}
-                  </span>
-                </div>
-
+              <div className="space-y-3">
                 <h3
                   className={`text-[24px] font-semibold leading-[1.3] break-words ${
                     task.status === 'done'
@@ -897,12 +869,35 @@ export function TaskDetailDrawer({
                 >
                   {task.title}
                 </h3>
-              </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[14px] font-medium leading-[1.4] text-slate-700">
-                    Chuyển trạng thái
+                <div className="flex flex-wrap items-center gap-2">
+                  {task.status === 'cancelled' ? (
+                    <span
+                      className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${STATUS_BADGE_STYLE.cancelled}`}
+                    >
+                      {STATUS_LABEL.cancelled}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={showStatusPicker}
+                      aria-controls="task-status-picker"
+                      aria-label={`Trạng thái: ${STATUS_LABEL[task.status]}. Bấm để chuyển trạng thái`}
+                      disabled={isSubmitting || isExiting || isFolderClosed}
+                      onClick={() => setShowStatusPicker((prev) => !prev)}
+                      className={`min-h-[44px] pl-3 pr-2.5 inline-flex items-center gap-1.5 rounded-xl border text-[13px] font-semibold pcc-press disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${STATUS_BADGE_STYLE[task.status]}`}
+                    >
+                      <span>{STATUS_LABEL[task.status]}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${showStatusPicker ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[12px] font-semibold leading-[1.4] pcc-status-badge ${PRIORITY_BADGE_STYLE[task.priority]}`}
+                  >
+                    Ưu tiên: {PRIORITY_LABEL[task.priority]}
                   </span>
                   {isSubmitting && (
                     <span className="text-[12px] font-medium text-[#2563EB]">
@@ -910,46 +905,79 @@ export function TaskDetailDrawer({
                     </span>
                   )}
                 </div>
-                <div
-                  role="group"
-                  aria-label="Chuyển trạng thái công việc"
-                  className="grid grid-cols-3 gap-2"
-                >
-                  {STATUS_OPTIONS.map((item) => {
-                    const isSelected = task.status === item;
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-pressed={isSelected}
-                        disabled={
-                          isSubmitting ||
-                          isExiting ||
-                          isFolderClosed ||
-                          task.status === 'cancelled' ||
-                          (item === 'done' && hasOpenSubtasks)
-                        }
-                        onClick={() => void handleQuickStatusChange(item)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-[13px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
-                          isSelected
-                            ? STATUS_ACTIVE_STYLE[item]
-                            : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
-                        }`}
-                      >
-                        {STATUS_LABEL[item]}
-                      </button>
-                    );
-                  })}
-                </div>
+
+                {showStatusPicker && task.status !== 'cancelled' && (
+                  <div
+                    id="task-status-picker"
+                    role="group"
+                    aria-label="Chuyển trạng thái công việc"
+                    className="grid grid-cols-3 gap-2"
+                  >
+                    {STATUS_OPTIONS.map((item) => {
+                      const isSelected = task.status === item;
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          aria-pressed={isSelected}
+                          disabled={
+                            isSubmitting ||
+                            isExiting ||
+                            isFolderClosed ||
+                            (item === 'done' && hasOpenSubtasks)
+                          }
+                          onClick={() => {
+                            setShowStatusPicker(false);
+                            void handleQuickStatusChange(item);
+                          }}
+                          className={`min-h-[44px] px-2 rounded-xl border text-[13px] whitespace-nowrap truncate pcc-status-btn disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 ${
+                            isSelected
+                              ? STATUS_ACTIVE_STYLE[item]
+                              : 'border-slate-200 bg-white text-slate-700 font-medium hover:border-slate-300'
+                          }`}
+                        >
+                          {STATUS_LABEL[item]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {hasOpenSubtasks && task.status !== 'done' && task.status !== 'cancelled' && (
+                  <p className="text-[12.5px] leading-[1.5] text-slate-600">
+                    Còn việc con đang mở: hoàn thành hết việc con để đánh dấu công việc này là xong.
+                  </p>
+                )}
               </div>
 
-              {hasOpenSubtasks && task.status !== 'done' && task.status !== 'cancelled' && (
-                <p className="-mt-1 text-[12.5px] leading-[1.5] text-slate-600">
-                  Còn việc con đang mở: hoàn thành hết việc con để đánh dấu công việc này là xong.
-                </p>
-              )}
+              <dl className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[14px] leading-[1.5]">
+                <dt className="text-slate-600 font-medium">Thời hạn</dt>
+                <dd className="font-medium text-slate-900 text-right tabular-nums">
+                  {task.dueDate !== null ? formatFullDate(task.dueDate) : 'Không thời hạn'}
+                </dd>
+                <dt className="text-slate-600 font-medium">Hồ sơ liên quan</dt>
+                <dd className="font-medium text-slate-900 text-right break-words">
+                  {linkedFolderLabel}
+                </dd>
+                <dt className="text-slate-600 font-medium">Năm nghiệp vụ</dt>
+                <dd className="font-medium text-slate-900 text-right tabular-nums">
+                  Năm {task.businessYear}
+                </dd>
+                {task.completedAt !== null && (
+                  <>
+                    <dt className="text-slate-600 font-medium">Hoàn thành</dt>
+                    <dd className="font-medium text-emerald-700 text-right tabular-nums">
+                      {formatFullDate(task.completedAt)}
+                      {' · '}
+                      <span data-testid="task-completion-timing" className="text-slate-800">
+                        {describeCompletionTiming(task.dueDate, task.completedAt)}
+                      </span>
+                    </dd>
+                  </>
+                )}
+              </dl>
 
-              {task.status === 'cancelled' ? (
+              {task.status === 'cancelled' && (
                 <div className="p-3.5 rounded-xl bg-slate-100 border border-slate-200 space-y-2.5">
                   <p className="text-[13.5px] leading-[1.5] text-slate-700">
                     Công việc đã hủy. Việc con được giữ nguyên và sẽ hiện lại khi khôi phục.
@@ -973,22 +1001,6 @@ export function TaskDetailDrawer({
                     </button>
                   )}
                 </div>
-              ) : (
-                task.status !== 'done' && (
-                  <button
-                    type="button"
-                    disabled={isSubmitting || isExiting || isFolderClosed}
-                    data-testid="task-cancel-button"
-                    onClick={() => {
-                      setSubmitError(null);
-                      setShowCancelConfirm(true);
-                    }}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 hover:bg-red-800 active:bg-red-900 text-[14px] font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-700"
-                  >
-                    <Ban className="w-4 h-4" aria-hidden="true" />
-                    <span>Hủy công việc</span>
-                  </button>
-                )
               )}
 
               {onCreateSubtask !== undefined && onUpdateSubtaskStatus !== undefined && (
@@ -1011,81 +1023,6 @@ export function TaskDetailDrawer({
                 </div>
               )}
 
-              <div className="space-y-3 pt-1 border-t border-slate-200/80 text-[14px] leading-[1.5]">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600 font-medium">Thời hạn</span>
-                  <span className="font-medium text-slate-900 tabular-nums">
-                    {task.dueDate !== null
-                      ? formatShortDayMonth(task.dueDate)
-                      : 'Không thời hạn'}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium shrink-0">
-                    <FolderClosed
-                      className="w-4 h-4 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>Hồ sơ liên quan</span>
-                  </span>
-                  <span className="font-medium text-slate-900 text-right truncate">
-                    {linkedFolderLabel}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600 font-medium">Năm nghiệp vụ</span>
-                  <span className="font-medium text-slate-900 tabular-nums">
-                    Năm {task.businessYear}
-                  </span>
-                </div>
-
-                {task.completedAt !== null && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-600 font-medium">Ngày hoàn thành thực tế</span>
-                    <span className="font-medium text-emerald-700 tabular-nums">
-                      {formatShortDayMonth(task.completedAt)}/{task.completedAt.slice(0, 4)}
-                    </span>
-                  </div>
-                )}
-                {task.completedAt !== null && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-600 font-medium">Hoàn thành so với hạn</span>
-                    <span
-                      data-testid="task-completion-timing"
-                      className="font-medium text-slate-800"
-                    >
-                      {describeCompletionTiming(task.dueDate, task.completedAt)}
-                    </span>
-                  </div>
-                )}
-                {task.completedAt !== null && task.completedAtTs !== null && task.completedAtTs !== undefined && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-600 font-medium">Xác nhận lúc</span>
-                    <span className="font-medium text-slate-700 tabular-nums">
-                      {formatCompletedAtLabel(task)}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-3 text-[13px]">
-                  <span className="inline-flex items-center gap-1.5 text-slate-600">
-                    <Calendar
-                      className="w-3.5 h-3.5 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>Ngày tạo</span>
-                  </span>
-                  <span
-                    data-testid="detail-task-created-at"
-                    className="font-medium text-slate-700 tabular-nums"
-                  >
-                    {formatCreatedAtVietnam(task.createdAt)}
-                  </span>
-                </div>
-              </div>
-
               <div className="pt-3 border-t border-slate-200/80">
                 <p className="text-[14px] font-medium leading-[1.4] text-slate-700">
                   Ghi chú
@@ -1100,23 +1037,92 @@ export function TaskDetailDrawer({
                   </p>
                 )}
               </div>
+
+              <div className="border-t border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreInfo((prev) => !prev)}
+                  aria-expanded={showMoreInfo}
+                  aria-controls="task-more-info"
+                  className="w-full min-h-[44px] flex items-center justify-between gap-2 text-[13px] font-semibold text-slate-600 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  <span>Thông tin khác</span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform ${showMoreInfo ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {showMoreInfo && (
+                  <div id="task-more-info" className="pb-2 space-y-2 text-[13px] leading-[1.5]">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-slate-600">Ngày tạo</span>
+                      <span
+                        data-testid="detail-task-created-at"
+                        className="font-medium text-slate-700 tabular-nums"
+                      >
+                        {formatCreatedAtVietnam(task.createdAt)}
+                      </span>
+                    </div>
+                    {task.completedAt !== null &&
+                      task.completedAtTs !== null &&
+                      task.completedAtTs !== undefined && (
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-600">Xác nhận lúc</span>
+                          <span className="font-medium text-slate-700 tabular-nums">
+                            {formatCreatedAtVietnam(task.completedAtTs)}
+                          </span>
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div
-              className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center shrink-0"
+              className="min-h-[72px] px-4 py-3 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2"
               style={{
                 paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
               }}
             >
-              <button
-                type="button"
-                onClick={startEditing}
-                disabled={isSubmitting || isExiting || isFolderClosed}
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-              >
-                <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
-                <span>Chỉnh sửa</span>
-              </button>
+              {canCancelTask && showMoreActions && (
+                <button
+                  type="button"
+                  disabled={isSubmitting || isExiting || isFolderClosed}
+                  data-testid="task-cancel-button"
+                  onClick={() => {
+                    setSubmitError(null);
+                    setShowMoreActions(false);
+                    setShowCancelConfirm(true);
+                  }}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-red-300 bg-white text-[15px] font-semibold text-red-700 hover:bg-red-50 active:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-700"
+                >
+                  <Ban className="w-[18px] h-[18px]" aria-hidden="true" />
+                  <span>Hủy công việc</span>
+                </button>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  disabled={isSubmitting || isExiting || isFolderClosed}
+                  className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold leading-[1.4] text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                >
+                  <Pencil className="w-[18px] h-[18px] text-slate-600 shrink-0" aria-hidden="true" />
+                  <span>Chỉnh sửa</span>
+                </button>
+                {canCancelTask && (
+                  <button
+                    type="button"
+                    aria-expanded={showMoreActions}
+                    onClick={() => setShowMoreActions((prev) => !prev)}
+                    disabled={isSubmitting || isExiting || isFolderClosed}
+                    className="min-h-[48px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-[15px] font-semibold text-slate-700 whitespace-nowrap pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+                  >
+                    <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
+                    <span>Khác</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

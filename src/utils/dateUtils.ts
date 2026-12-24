@@ -81,6 +81,12 @@ export function formatShortDayMonth(isoDate: IsoDateString): string {
   return `${day}/${month}`;
 }
 
+/** dd/MM/yyyy (Vietnamese) from an ISO date. */
+export function formatFullDate(isoDate: IsoDateString): string {
+  const [year, month, day] = isoDate.split('-');
+  return `${day}/${month}/${year}`;
+}
+
 export function formatDayNumber(isoDate: IsoDateString): string {
   const [, , day] = isoDate.split('-');
   return day;

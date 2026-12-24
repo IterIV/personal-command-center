@@ -1,5 +1,5 @@
 import { PendingSpinner } from './PendingSpinner';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Ban, Check, ChevronDown, Lock, Plus, RotateCcw } from 'lucide-react';
 import { computeTaskProgress, getSubtaskCompletionDate } from '../selectors/dashboardSelectors';
@@ -14,7 +14,7 @@ import type {
   TaskSubtask,
 } from '../types/dashboard';
 import {
-  formatShortDayMonth,
+  formatFullDate,
   formatRelativeDueLabel,
   isValidIsoDateString,
 } from '../utils/dateUtils';
@@ -57,6 +57,8 @@ export function TaskChecklist({
     .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
   const cancelledSubtasks = subtasks.filter((item) => item.status === 'cancelled');
 
+  const [showForm, setShowForm] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = useState('');
   const [dueDate, setDueDate] = useState<string>(task.dueDate ?? today);
   const [formError, setFormError] = useState<string | null>(null);
@@ -72,6 +74,12 @@ export function TaskChecklist({
   // F08 R17.5: the deadline is optional; only a non-empty value must be a valid date.
   const isDueDateValid = dueDate.length === 0 || isValidIsoDateString(dueDate);
   const parentDueDate = task.dueDate;
+
+  useEffect(() => {
+    if (showForm) {
+      titleInputRef.current?.focus({ preventScroll: false });
+    }
+  }, [showForm]);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -103,6 +111,7 @@ export function TaskChecklist({
       clientRequestIdRef.current = generateClientRequestId();
       setTitle('');
       setDueDate(parentDueDate ?? today);
+      titleInputRef.current?.focus();
     } else {
       setFormError(result.error);
     }
@@ -145,31 +154,38 @@ export function TaskChecklist({
 
   const renderDue = (subtask: TaskSubtask) => {
     const isDone = subtask.status === 'done';
+    if (isDone) {
+      return null;
+    }
     const info = formatRelativeDueLabel(subtask.dueDate, today, isDone);
-    const isAboveParent =
-      parentDueDate !== null &&
-      subtask.dueDate !== null &&
-      subtask.dueDate > parentDueDate &&
-      !isDone;
-    const toneClass = isDone
-      ? 'text-slate-500'
-      : info.tone === 'overdue'
+    const toneClass =
+      info.tone === 'overdue'
         ? 'text-red-600 font-semibold'
         : info.tone === 'today'
           ? 'text-[#2563EB] font-semibold'
           : 'text-slate-600 font-medium';
     return (
-      <div className="flex flex-col items-end gap-0.5 shrink-0">
-        <span className={`text-[12.5px] leading-[1.4] tabular-nums whitespace-nowrap ${toneClass}`}>
-          {info.text}
-        </span>
-        {isAboveParent && (
-          <span className="text-[11.5px] leading-[1.35] text-amber-700 font-medium text-right">
-            Vượt hạn công việc lớn
-          </span>
-        )}
-      </div>
+      <span className={`text-[12.5px] leading-[1.4] tabular-nums whitespace-nowrap shrink-0 ${toneClass}`}>
+        {info.text}
+      </span>
     );
+  };
+
+  // The deadline shows once: on the right for open items; done items state it via the timing text.
+  const renderSubLine = (subtask: TaskSubtask) => {
+    const completedOn = subtask.status === 'done' ? getSubtaskCompletionDate(subtask) : null;
+    if (completedOn !== null) {
+      return (
+        <p className="text-[12px] leading-[1.4] text-slate-500">
+          Xong {formatFullDate(completedOn)} · {describeCompletionTiming(subtask.dueDate, completedOn)}
+        </p>
+      );
+    }
+    const isAboveParent =
+      parentDueDate !== null && subtask.dueDate !== null && subtask.dueDate > parentDueDate;
+    return isAboveParent ? (
+      <p className="text-[12px] leading-[1.4] text-amber-700 font-medium">Vượt hạn công việc lớn</p>
+    ) : null;
   };
 
   return (
@@ -275,17 +291,7 @@ export function TaskChecklist({
                   >
                     {subtask.title}
                   </p>
-                  <p className="text-[12px] leading-[1.4] text-slate-500">
-                    {subtask.dueDate !== null
-                      ? `Hạn ${formatShortDayMonth(subtask.dueDate)}`
-                      : 'Không đặt hạn'}
-                    {isDone && getSubtaskCompletionDate(subtask) !== null
-                      ? ` · Xong ${formatShortDayMonth(getSubtaskCompletionDate(subtask) as string)} (${describeCompletionTiming(
-                          subtask.dueDate,
-                          getSubtaskCompletionDate(subtask) as string,
-                        )})`
-                      : ''}
-                  </p>
+                  {renderSubLine(subtask)}
                 </div>
                 {renderDue(subtask)}
                 {!isLocked && (
@@ -374,7 +380,18 @@ export function TaskChecklist({
         </div>
       )}
 
-      {!isLocked && (
+      {!isLocked && !showForm && (
+        <button
+          type="button"
+          onClick={() => setShowForm(true)}
+          className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 text-[14px] font-semibold text-slate-700 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          <span>Thêm việc con</span>
+        </button>
+      )}
+
+      {!isLocked && showForm && (
         <form
           onSubmit={handleCreate}
           noValidate
@@ -392,6 +409,7 @@ export function TaskChecklist({
           <label className="block">
             <span className="text-[13px] font-medium text-slate-700">Tên việc con</span>
             <input
+              ref={titleInputRef}
               type="text"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
@@ -424,14 +442,27 @@ export function TaskChecklist({
               Bỏ hạn
             </button>
           )}
-          <button
-            type="submit"
-            disabled={isCreating}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[14px] font-semibold text-white pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>{isCreating ? 'Đang thêm...' : 'Thêm việc con'}</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowForm(false);
+                setFormError(null);
+              }}
+              disabled={isCreating}
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-[14px] font-semibold text-slate-700 disabled:opacity-50 pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={isCreating}
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[14px] font-semibold text-white pcc-press focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>{isCreating ? 'Đang thêm...' : 'Thêm'}</span>
+            </button>
+          </div>
         </form>
       )}
       {completion.dialog}
